@@ -2413,6 +2413,52 @@ function escText(s) {
   return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+function shelfActionGroup(label, items) {
+  const alive = (items || []).filter(Boolean);
+  if (alive.length === 0) return '';
+  return `<div class="row-more__group"><span class="row-more__label">${label}</span>${alive.join('')}</div>`;
+}
+
+/** 作品卡「更多」：按 状态 / 编辑 / 导出 / 发布 / 删除 分组 */
+function shelfActions(it) {
+  const id = it.id;
+  const state = it.book && it.bookStatus === 'running'
+    ? `<button class="mini" data-watch-book="${id}">查看进度</button>`
+    : it.book && it.bookStatus !== 'done'
+      ? `<button class="mini" data-resume-book="${id}">继续生成</button>`
+      : '';
+  const edit = it.trajectory
+    ? [`<button class="mini" data-edit-traj="${id}">编辑站点</button>`,
+       `<button class="mini" data-verify="${id}">核查事实</button>`]
+    : it.book
+      ? []
+      : [`<button class="mini" data-figjob="${id}">编辑正文</button>`,
+         `<button class="mini" data-regen-job="${id}" data-scope="figures">重画插图</button>`,
+         `<button class="mini" data-regen-job="${id}" data-scope="all">整篇重来</button>`];
+  const exportItems = it.trajectory
+    ? [`<button class="mini" data-export-traj="${id}">网页包</button>`,
+       `<button class="mini" data-export-xhs="${id}">小红书 18 张</button>`]
+    : it.book
+      ? [`<button class="mini" data-export-md="${id}">Markdown 包</button>`]
+      : [`<button class="mini" data-export-md-job="${id}">Markdown 包</button>`];
+  const publish = it.trajectory
+    ? [`<button class="mini" data-publish-qiniu="${id}">发布到七牛</button>`]
+    : it.book
+      ? [`<button class="mini" data-publish-folio="${id}">发布到 folio</button>`]
+      : [];
+  const del = it.book
+    ? `<button class="mini danger" data-del-book="${id}">删除合集</button>`
+    : `<button class="mini danger" data-del-job="${id}">删除</button>`;
+  return `<details class="row-more"><summary>更多</summary><div class="row-more__panel">
+      ${state}
+      ${shelfActionGroup('编辑', edit)}
+      ${shelfActionGroup('导出', exportItems)}
+      ${shelfActionGroup('发布', publish)}
+      <span class="row-more__sep"></span>
+      ${del}
+    </div></details>`;
+}
+
 async function renderShelf() {
   const data = await api('/api/state').catch(() => null);
   if (!data) return;
@@ -2552,28 +2598,7 @@ async function renderShelf() {
             ${it.qiniuUrl ? `<a class="open-work" href="${it.qiniuUrl}" target="_blank" rel="noopener">七牛链接</a>` : ''}
             ${
               it.id
-                ? `<details class="row-more"><summary>更多</summary><div class="row-more__panel">
-                    ${
-                      it.book && it.bookStatus === 'running'
-                        ? `<button class="mini" data-watch-book="${it.id}">查看进度</button>`
-                        : it.book && it.bookStatus !== 'done'
-                        ? `<button class="mini" data-resume-book="${it.id}">继续</button>`
-                        : ''
-                    }
-                    ${it.book ? `<button class="mini" data-export-md="${it.id}">Markdown</button>` : ''}
-                    ${it.book ? `<button class="mini" data-publish-folio="${it.id}">发布</button>` : ''}
-                    ${!it.book && !it.trajectory ? `<button class="mini" data-figjob="${it.id}">编辑</button>` : ''}
-                    ${!it.book && !it.trajectory ? `<button class="mini" data-regen-job="${it.id}" data-scope="figures">重画</button>` : ''}
-                    ${!it.book && !it.trajectory ? `<button class="mini" data-regen-job="${it.id}" data-scope="all">重来</button>` : ''}
-                    ${!it.book && !it.trajectory ? `<button class="mini" data-export-md-job="${it.id}">Markdown</button>` : ''}
-                    ${it.trajectory ? `<button class="mini" data-publish-qiniu="${it.id}">发布到七牛</button>` : ''}
-                    ${it.trajectory ? `<button class="mini" data-verify="${it.id}">核查</button>` : ''}
-                    ${it.trajectory ? `<button class="mini" data-edit-traj="${it.id}">编辑</button>` : ''}
-                    ${it.trajectory ? `<button class="mini" data-export-traj="${it.id}">网页包</button>` : ''}
-                    ${it.trajectory ? `<button class="mini" data-export-xhs="${it.id}">小红书 18 张</button>` : ''}
-                    <span class="row-more__sep"></span>
-                    ${it.book ? `<button class="mini danger" data-del-book="${it.id}">删除合集</button>` : `<button class="mini danger" data-del-job="${it.id}">删除</button>`}
-                  </div></details>`
+                ? shelfActions(it)
                 : ''
             }
           </li>`,
