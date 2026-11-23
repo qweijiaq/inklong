@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图解长文 · 把复杂的事做成一条线</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/redesign.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#make" data-go="make">
+    <span class="logo">图</span>
+    <span class="brand-text"><strong>图解长文</strong><small>把复杂的事，做成一条线</small></span>
+  </a>
+  <nav class="tabs" aria-label="主导航">
+    <button class="tab active" data-tab="make">创作</button>
+    <button class="tab" data-tab="shelf">作品</button>
+    <button class="tab" data-tab="setup">设置</button>
+  </nav>
+</header>
+
+<main>
+  <section class="panel active" id="tab-make" role="tabpanel" aria-label="创作">
+    <div class="hero">
+      <span class="eyebrow">图解长文工作台</span>
+      <h1>一个人，一件事，<br><em>做成一条能读完的线。</em></h1>
+      <p>选一个入口。资料、提纲、图解和网页长文，工作台会一步步带你走完。</p>
+    </div>
+
+    <div class="mode-grid" role="group" aria-label="选择成品类型">
+      <button class="mode-card active" data-mode="trajectory" type="button">
+        <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M10 16 C22 8 26 28 36 24 C48 19 46 42 56 46" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 6"/><circle cx="10" cy="16" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="36" cy="24" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="56" cy="46" r="4" fill="none" stroke="currentColor" stroke-width="2"/></svg></span>
+        <span class="mode-num">01</span>
+        <strong>一条线</strong>
+        <p>人物、事件、技术演进。按内容决定站数，最多 30 站。</p>
+        <span class="mode-meta">长图轨迹 · 图解 + 引文</span>
+      </button>
+      <button class="mode-card" data-mode="longform" type="button">
+        <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 64 64"><rect x="12" y="8" width="40" height="48" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M21 20h22M21 28h22M21 36h14M21 44h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
+        <span class="mode-num">02</span>
+        <strong>一篇长文</strong>
+        <p>分节阅读，带插图和注释。适合教程与拆书。</p>
+        <span class="mode-meta">网页长文 · 6–20 节</span>
+      </button>
+      <button class="mode-card" data-mode="text" type="button">
+        <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M32 44V12M22 22l10-10 10 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 40v10a2 2 0 0 0 2 2h32a2 2 0 0 0 2-2V40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
+        <span class="mode-num">03</span>
+        <strong>从文本开始</strong>
+        <p>上传 PDF / EPUB / TXT，再拆篇配图。</p>
+        <span class="mode-meta">文本 / 文件 · 多篇合集</span>
+      </button>
+    </div>
+
+    <div class="composer" id="composer">
+      <div class="composer-head">
+        <div>
+          <span class="eyebrow" id="composer-kicker">一条线</span>
+          <h2 id="composer-title">先给这条线一个主题</h2>
+        </div>
+        <button class="text-btn" id="show-examples" type="button">打开示例</button>
+      </div>
+      <div id="draft-banner" class="draft-banner" role="status" hidden></div>
+      <div id="run-banner" class="draft-banner" role="status" hidden></div>
+
+      <div id="src-builtin" class="example-box" hidden>
+        <label>已经有做好的长文，可以直接打开：</label>
+        <div id="book-select"></div>
+        <button class="primary" id="open-book" type="button">打开这篇长文</button>
+      </div>
+
+      <div id="src-topic">
+        <div class="field-group">
+          <div class="group-head"><span>01</span><div><h3>主题</h3><p>一个人、一个事件，或一个技术概念。</p></div></div>
+          <label class="sr-only" for="topic">主题</label>
+          <input id="topic" class="ui-input" placeholder="例如：苏轼：一蓑烟雨任平生 / HTTP/2：一次请求的旅程" />
+          <label for="topic-angle">想讲的角度（可空）</label>
+          <textarea id="topic-angle" class="ui-input" rows="3" placeholder="例如：重点讲黄州五年；面向非技术读者，少讲协议细节"></textarea>
+        </div>
+
+        <div class="field-group">
+          <div class="group-head"><span>02</span><div><h3>资料</h3><p>可跳过。有可靠原文时，事实会更稳。</p></div></div>
+          <label for="topic-source">参考资料（可选）</label>
+          <textarea id="topic-source" class="ui-input" rows="5" placeholder="粘贴原文、书目摘录或公开链接。留空也可以，但会在页尾标注不确定点。"></textarea>
+        </div>
+
+        <div class="field-group">
+          <div class="group-head"><span>03</span><div><h3>设置</h3><p>默认值可以直接用。</p></div></div>
+          <div class="fields-3">
+            <div class="field" id="field-audience">
+              <label for="topic-audience">目标读者</label>
+              <select id="topic-audience" class="ui-input">
+                <option value="入门">完全入门</option>
+                <option value="有基础" selected>有基础</option>
+                <option value="专业">专业读者</option>
+              </select>
+            </div>
+            <div class="field" id="field-sections">
+              <label for="topic-sections">篇幅</label>
+              <select id="topic-sections" class="ui-input">
+                <option value="6">短篇 · 6 节</option>
+                <option value="8">标准 · 8 节</option>
+                <option value="12" selected>长篇 · 12 节</option>
+                <option value="16">更長 · 16 节</option>
+                <option value="20">深度 · 20 节</option>
+              </select>
+            </div>
+            <div class="field" id="field-theme">
+              <label for="topic-theme">轨迹主题色</label>
+              <select id="topic-theme" class="ui-input">
+                <option value="terracotta" selected>陶土橙</option>
+                <option value="indigo">靛蓝</option>
+                <option value="jade">玉绿</option>
+                <option value="crimson">绯红</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="src-text" hidden>
+        <div class="field-group">
+          <div class="group-head"><span>01</span><div><h3>文本</h3><p>至少 50 字；支持整篇粘贴或上传文件。</p></div></div>
+          <label for="title">标题</label>
+          <input id="title" class="ui-input" placeholder="例如：React Fiber 的原理" />
+          <label for="text">正文</label>
+          <textarea id="text" class="ui-input" rows="10" placeholder="把一篇文章贴进来，或者选择一个 .txt / .pdf / .epub 文件"></textarea>
+          <div class="row file-row">
+            <input type="file" id="file" accept=".txt,.md,.pdf,.epub" hidden />
+            <button id="file-btn" class="ghost" type="button">上传文本</button>
+            <span class="hint" id="file-name">还没有选择文件</span>
+          </div>
+        </div>
+
+        <div class="field-group" id="chapter-box" hidden>
+          <div class="group-head"><span>02</span><div><h3>篇章</h3><p>可以只选其中几篇。</p></div></div>
+          <div id="chapter-list" class="chapter-list"></div>
+          <div class="row" style="margin-top:10px">
+            <button class="primary" id="make-book" type="button" hidden>生成合集</button>
+            <span class="hint" id="book-msg"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="composer-settings">
+        <div class="field">
+          <label for="figure-style">插图风格</label>
+          <select id="figure-style" class="ui-input">
+            <option value="standard">标准：关系清楚，带读图注释</option>
+            <option value="rich">丰富：更多构图变体、重点、图标和结论</option>
+            <option value="minimal">极简：只保留主关系和必要标签</option>
+          </select>
+        </div>
+        <p class="hint" id="model-hint">正在读取模型配置…</p>
+      </div>
+
+      <div class="composer-actions">
+        <button class="primary big" id="start-topic" type="button">先做选题单</button>
+        <button class="primary big" id="generate" type="button">开始生成</button>
+      </div>
+      <p class="hint composer-note" id="composer-note">先生成选题单，确认事实和角度后，再决定做成一条线还是一篇长文。不会直接消耗整篇长文的费用。</p>
+
+      <div class="result" id="result" aria-live="polite" hidden></div>
+      <pre class="log" id="log" role="log" aria-live="polite" hidden></pre>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-shelf" role="tabpanel" aria-label="作品">
+    <div class="works-head">
+      <div><span class="eyebrow">作品</span><h1>已经做出来的东西</h1><p>轨迹、长文和合集都在这里。打开、编辑、核查或导出。</p></div>
+    </div>
+    <div class="works-card">
+      <label for="shelf-search">搜索</label>
+      <input id="shelf-search" class="ui-input" type="search" placeholder="按标题筛选…" />
+      <ul class="shelf" id="shelf"></ul>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-setup" role="tabpanel" aria-label="设置">
+    <div class="settings-page">
+      <div class="works-head"><div><span class="eyebrow">设置</span><h1>模型与发布</h1><p>模型决定文字质量；发布和备份收在高级里。</p></div></div>
+      <div class="settings-card">
+        <h2>模型</h2>
+        <p class="hint">支持 OpenAI、Anthropic、Gemini、DeepSeek、Kimi、GLM、千问、MiniMax、硅基流动、OpenRouter、Ollama，以及任意 OpenAI 兼容服务。</p>
+
+        <label>服务商</label>
+        <div id="provider"></div>
+        <p class="hint" id="provider-note"></p>
+
+        <label>模型</label>
+        <div class="row">
+          <div id="model-select" style="flex:1 1 200px"></div>
+          <input id="model-custom" class="ui-input" placeholder="自定义模型 id" aria-label="自定义模型 id" hidden />
+          <button id="refresh-models" class="ghost" type="button" style="flex:0 0 auto">刷新列表</button>
+        </div>
+
+        <label for="baseurl">接口地址</label>
+        <input id="baseurl" class="ui-input" placeholder="https://..." />
+
+        <label for="apikey">API Key</label>
+        <input id="apikey" class="ui-input" type="password" placeholder="粘贴 key，保存后只存在本机" autocomplete="off" />
+        <p class="hint" id="key-state"></p>
+
+        <div class="row">
+          <button class="primary" id="save-config" type="button">保存</button>
+          <button id="test-config" type="button">测试连接</button>
+        </div>
+        <p class="hint" id="setup-msg"></p>
+      </div>
+
+      <div class="settings-card">
+        <h2>七牛云发布</h2>
+        <p class="hint">把轨迹页上传到七牛，得到一个可以直接分享的静态链接。需要公开读的 bucket 和已绑定的域名。</p>
+        <label for="qiniu-ak">AccessKey</label>
+        <input id="qiniu-ak" class="ui-input" placeholder="七牛 AccessKey" autocomplete="off" />
+        <label for="qiniu-sk">SecretKey</label>
+        <input id="qiniu-sk" class="ui-input" type="password" placeholder="七牛 SecretKey，保存后不显示" autocomplete="off" />
+        <div class="fields-3">
+          <div class="field">
+            <label for="qiniu-bucket">Bucket</label>
+            <input id="qiniu-bucket" class="ui-input" placeholder="例如 trajectory" />
+          </div>
+          <div class="field">
+            <label for="qiniu-domain">公开域名</label>
+            <input id="qiniu-domain" class="ui-input" placeholder="例如 cdn.example.com" />
+          </div>
+          <div class="field">
+            <label for="qiniu-prefix">路径前缀</label>
+            <input id="qiniu-prefix" class="ui-input" placeholder="trajectory" />
+          </div>
+        </div>
+        <p class="hint">Bucket 是空间名称，不是 z0 / z1 这类区域代码；域名要绑定到同一个空间。测试失败时会列出当前 AK 下可用的空间。</p>
+        <div class="row">
+          <button class="primary" id="qiniu-save" type="button">保存七牛配置</button>
+          <button id="qiniu-test" type="button">测试 bucket</button>
+        </div>
+        <p class="hint" id="qiniu-msg"></p>
+      </div>
+
+      <details class="settings-card advanced">
+        <summary>发布、备份与缓存 <span>Folio · 恢复 · 清理</span></summary>
+        <h2 style="margin-top:18px">Folio 发布</h2>
+        <label for="folio-baseurl">Folio 地址</label>
+        <input id="folio-baseurl" class="ui-input" placeholder="http://localhost:8080" />
+        <label for="folio-token">Folio Token</label>
+        <input id="folio-token" class="ui-input" type="password" placeholder="登录 folio 后从浏览器本地存储复制 token" autocomplete="off" />
+        <label for="folio-mode">发布方式</label>
+        <select id="folio-mode" class="ui-input">
+          <option value="series">按篇发布成系列（推荐）</option>
+          <option value="book">合集发布为一篇</option>
+        </select>
+        <p class="hint" id="folio-state"></p>
+
+        <label>备份与缓存</label>
+        <div class="row">
+          <button id="backup" type="button">下载备份</button>
+          <button id="restore-btn" class="ghost" type="button">恢复备份</button>
+          <button id="cache-info" class="ghost" type="button">查看缓存</button>
+          <button id="cache-clear" class="ghost" type="button">清理缓存</button>
+          <input type="file" id="restore-file" accept=".json" hidden />
+        </div>
+        <p class="hint" id="backup-msg">备份包含 key、任务、合集和生成记录。服务每次启动也会自动备份一份，存在 .data/backups。</p>
+        <p class="hint" id="cache-msg"></p>
+      </details>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-edit" role="tabpanel" aria-label="编辑">
+    <div class="editor-page">
+      <button class="text-btn" id="edit-back" type="button">← 返回作品</button>
+      <div class="editor-layout">
+        <div class="editor-left">
+          <div class="editor-bar">
+            <select id="edit-target"></select>
+            <input id="edit-book-title" placeholder="篇标题" />
+            <button class="primary" id="save-all" type="button">保存并重排</button>
+            <button class="ghost" id="regen-chapter" type="button">重配本篇图</button>
+            <button class="ghost" id="undo-last" type="button">撤销上次操作</button>
+            <button class="ghost" id="toggle-overview" type="button">图稿总览</button>
+            <button class="ghost" id="history-snapshots" type="button">历史快照</button>
+            <button class="ghost" id="export-chapter-md" type="button">导出本篇 Markdown</button>
+            <span class="hint" id="save-msg" aria-live="polite"></span>
+          </div>
+          <div id="dup-strip" class="dup-strip" hidden></div>
+          <div id="ov-toolbar" class="ov-bar" hidden>
+            <button class="mini" id="ov-all-pass" type="button">全部通过</button>
+            <label class="ov-check"><input type="checkbox" id="ov-unpassed" /> 只看未通过</label>
+            <span class="ov-count" id="ov-count"></span>
+          </div>
+          <div id="fig-overview" class="fig-overview" hidden></div>
+          <div id="snapshot-panel" class="snapshot-panel" hidden></div>
+          <div id="edit-blocks"></div>
+        </div>
+        <div class="editor-right">
+          <div class="preview-bar">
+            <span>实时预览</span>
+            <a id="preview-open" target="_blank" rel="noopener">新窗口打开 ↗</a>
+          </div>
+          <iframe id="preview-frame" title="预览"></iframe>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="ui-modal" id="ui-modal" hidden>
+  <div class="ui-modal__backdrop" data-modal-close></div>
+  <div class="ui-modal__panel" role="dialog" aria-modal="true" aria-labelledby="ui-modal-title" aria-describedby="ui-modal-body">
+    <div class="ui-modal__kicker" id="ui-modal-kicker">提示</div>
+    <h3 id="ui-modal-title"></h3>
+    <p id="ui-modal-body"></p>
+    <div class="ui-modal__actions">
+      <button type="button" class="ghost" data-modal-cancel>取消</button>
+      <button type="button" class="primary" data-modal-ok>确定</button>
+    </div>
+  </div>
+</div>
+<div class="ui-toast" id="ui-toast" role="status" hidden></div>
+
+<div class="traj-editor" id="traj-editor" hidden>
+  <div class="traj-editor__backdrop" data-traj-close></div>
+  <div class="traj-editor__panel" role="dialog" aria-modal="true" aria-labelledby="traj-editor-title">
+    <header class="traj-editor__head">
+      <div>
+        <div class="ui-modal__kicker">轨迹编辑</div>
+        <h3 id="traj-editor-title">编辑轨迹</h3>
+      </div>
+      <button type="button" class="ghost" data-traj-close>关闭</button>
+    </header>
+    <p class="hint">站点可改日期、地点、标题、细节和数字；章节、图解可改标题、题记和位置。正文和速览会保留。</p>
+    <div class="traj-editor__tabs" role="tablist">
+      <button type="button" class="active" data-traj-tab="stops">站点</button>
+      <button type="button" data-traj-tab="chapters">章节</button>
+      <button type="button" data-traj-tab="figures">图解</button>
+    </div>
+    <div class="traj-editor__list" id="traj-editor-list" data-traj-panel="stops"></div>
+    <div class="traj-editor__list" id="traj-editor-chapters" data-traj-panel="chapters" hidden></div>
+    <div class="traj-editor__list" id="traj-editor-figures" data-traj-panel="figures" hidden></div>
+    <footer class="traj-editor__foot">
+      <button type="button" id="traj-editor-add">添加一站</button>
+      <span class="hint" id="traj-editor-msg"></span>
+      <button type="button" class="primary" id="traj-editor-save">保存并重渲染</button>
+    </footer>
+  </div>
+</div>
+
+<div class="verify-panel" id="verify-panel" hidden>
+  <div class="traj-editor__backdrop" data-verify-close></div>
+  <div class="traj-editor__panel verify-panel__panel" role="dialog" aria-modal="true" aria-labelledby="verify-title">
+    <header class="traj-editor__head">
+      <div>
+        <div class="ui-modal__kicker">事实核查</div>
+        <h3 id="verify-title">用参考资料核对</h3>
+      </div>
+      <button type="button" class="ghost" data-verify-close>关闭</button>
+    </header>
+    <p class="hint">贴一个公开网页链接，或把原文、书目摘录粘贴进来。只会根据这份材料判断，不会用模型记忆补事实。</p>
+    <label for="verify-url">网页链接（可选）</label>
+    <input id="verify-url" class="ui-input" placeholder="https://……" autocomplete="off" />
+    <label for="verify-source">参考资料（可选，和链接可以一起用）</label>
+    <textarea id="verify-source" class="ui-input" rows="6" placeholder="例如：粘贴《宋史·苏轼传》相关段落、论文摘录……"></textarea>
+    <div class="row" style="margin-top:10px">
+      <button type="button" class="primary" id="verify-run">开始核查</button>
+      <span class="hint" id="verify-msg"></span>
+    </div>
+    <div class="verify-result" id="verify-result"></div>
+  </div>
+</div>
+
+<script src="/web/app.js" type="module"></script>
+</body>
+</html>

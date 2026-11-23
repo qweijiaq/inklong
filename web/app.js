@@ -1,0 +1,2890 @@
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => [...document.querySelectorAll(sel)];
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const state = {
+  providers: [],
+  config: null,
+  books: [],
+  jobs: [],
+  source: 'topic',
+  mode: 'trajectory',
+};
+
+const ui = {};
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `请求失败 ${res.status}`);
+  return data;
+}
+
+function makeSelect(host, { items, value, onChange, label, search: withSearch = true }) {
+  host.classList.add('ui-select');
+  host.innerHTML = `
+    <button type="button" class="ui-select__btn" aria-haspopup="listbox" aria-expanded="false">
+      <span class="ui-select__val"></span>
+      <span class="ui-select__caret" aria-hidden="true"></span>
+    </button>
+    <div class="ui-select__menu" hidden>
+      <input type="search" class="ui-select__search" placeholder="搜索…" aria-label="搜索选项" />
+      <div class="ui-select__list" role="listbox"></div>
+    </div>`;
+
+  const btn = host.querySelector('.ui-select__btn');
+  const val = host.querySelector('.ui-select__val');
+  const menu = host.querySelector('.ui-select__menu');
+  const search = host.querySelector('.ui-select__search');
+  const listEl = host.querySelector('.ui-select__list');
+  let list = items || [];
+  let current = value;
+  if (label) btn.setAttribute('aria-label', label);
+
+  const labelOf = (v) => (list.find((i) => i.value === v) || {}).label;
+  const filtered = () => {
+    const q = search.value.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (i) => String(i.label).toLowerCase().includes(q) || String(i.value).toLowerCase().includes(q),
+    );
+  };
+
+  function renderOptions() {
+    const choices = filtered();
+    listEl.innerHTML = choices.length
+      ? choices
+          .map(
+            (i) =>
+              `<button type="button" role="option" aria-selected="${i.value === current}" class="ui-select__opt${i.value === current ? ' is-on' : ''}" data-v="${escText(i.value)}">${escText(i.label)}</button>`,
+          )
+          .join('')
+      : '<div class="ui-select__empty">没有匹配项</div>';
+    search.hidden = !withSearch || list.length <= 8;
+  }
+
+  function paint() {
+    val.textContent = labelOf(current) || '请选择';
+    renderOptions();
+  }
+
+  function close() {
+    menu.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+  }
+
+  function open() {
+    document.querySelectorAll('.ui-select__menu').forEach((m) => (m.hidden = true));
+    menu.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    search.value = '';
+    renderOptions();
+    if (!search.hidden) search.focus();
+    else listEl.querySelector('.ui-select__opt.is-on, .ui-select__opt')?.focus();
+  }
+
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (menu.hidden) open();
+    else close();
+  });
+
+  btn.addEventListener('keydown', (e) => {
+    if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) {
+      e.preventDefault();
+      open();
+      listEl.querySelector('.ui-select__opt')?.focus();
+    } else if (e.key === 'Escape') {
+      close();
+    }
+  });
+
+  search.addEventListener('input', renderOptions);
+
+  menu.addEventListener('click', (e) => e.stopPropagation());
+
+  listEl.addEventListener('click', (e) => {
+    const opt = e.target.closest('[data-v]');
+    if (!opt) return;
+    current = opt.dataset.v;
+    close();
+    paint();
+    onChange?.(current);
+  });
+
+  menu.addEventListener('keydown', (e) => {
+    const options = [...listEl.querySelectorAll('.ui-select__opt')];
+    const index = options.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = e.key === 'ArrowDown' ? Math.min(index + 1, options.length - 1) : Math.max(index - 1, 0);
+      options[next]?.focus();
+    } else if (e.key === 'Enter' && document.activeElement?.dataset?.v !== undefined) {
+      e.preventDefault();
+      document.activeElement.click();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+      btn.focus();
+    }
+  });
+
+  document.addEventListener('click', close);
+
+  host._set = (nextItems, nextValue) => {
+    list = nextItems;
+    if (nextValue !== undefined) current = nextValue;
+    if (!list.some((i) => i.value === current)) current = list[0]?.value;
+    paint();
+    if (!menu.hidden) renderOptions();
+  };
+  host._value = () => current;
+
+  renderOptions();
+  paint();
+  return host;
+}
+
+function nativeOptions(select) {
+  return [...select.options].map((o) => ({ value: o.value, label: o.textContent.trim() }));
+}
+
+function upgradeSelect(select) {
+  if (!select || select.dataset.upgraded || select.multiple) return;
+  select.dataset.upgraded = '1';
+  const label = (select.getAttribute('aria-label') || select.labels?.[0]?.textContent || '').replace(/\s+/g, ' ').trim();
+  const host = document.createElement('div');
+  host.className = 'select-host';
+  select.parentNode.insertBefore(host, select.nextSibling);
+  select.classList.add('select-native');
+
+  makeSelect(host, {
+    items: nativeOptions(select),
+    value: select.value,
+    label,
+    search: false,
+    onChange: (value) => {
+      select.value = value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    },
+  });
+
+  const desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+  Object.defineProperty(select, 'value', {
+    configurable: true,
+    get() { return desc.get.call(this); },
+    set(value) {
+      desc.set.call(this, value);
+      host._set(nativeOptions(select), value);
+    },
+  });
+
+  new MutationObserver(() => host._set(nativeOptions(select), select.value))
+    .observe(select, { childList: true, subtree: true });
+}
+
+function upgradeAllSelects(root = document) {
+  if (root.matches?.('select')) upgradeSelect(root);
+  root.querySelectorAll?.('select:not([data-upgraded])').forEach(upgradeSelect);
+}
+
+new MutationObserver((records) => {
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (node.nodeType === 1) upgradeAllSelects(node);
+    }
+  }
+}).observe(document.body, { childList: true, subtree: true });
+upgradeAllSelects();
+
+let modalClose = null;
+let toastTimer = null;
+
+function showModal({ title, message, kicker = '提示', okText = '确定', cancelText = '取消', confirm = false, danger = false }) {
+  if (modalClose) modalClose(false, true);
+  const root = $('#ui-modal');
+  if (!root) return Promise.resolve(false);
+  const body = $('#ui-modal-body');
+  const titleEl = $('#ui-modal-title');
+  const kickerEl = $('#ui-modal-kicker');
+  const ok = root.querySelector('[data-modal-ok]');
+  const cancel = root.querySelector('[data-modal-cancel]');
+
+  titleEl.textContent = title || '';
+  body.textContent = message || '';
+  kickerEl.textContent = kicker;
+  ok.textContent = okText;
+  cancel.textContent = cancelText;
+  cancel.hidden = !confirm;
+  ok.classList.toggle('danger', danger);
+  document.body.classList.add('modal-open');
+  root.hidden = false;
+  requestAnimationFrame(() => root.classList.add('is-open'));
+
+  return new Promise((resolve) => {
+    const finish = (value) => {
+      root.classList.remove('is-open');
+      document.body.classList.remove('modal-open');
+      document.removeEventListener('keydown', onKey, true);
+      window.setTimeout(() => { if (!root.classList.contains('is-open')) root.hidden = true; }, 160);
+      modalClose = null;
+      resolve(value);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      } else if (e.key === 'Enter' && document.activeElement !== cancel) {
+        e.preventDefault();
+        finish(true);
+      }
+    };
+    modalClose = finish;
+    ok.onclick = () => finish(true);
+    cancel.onclick = () => finish(false);
+    root.querySelector('[data-modal-close]').onclick = () => finish(false);
+    document.addEventListener('keydown', onKey, true);
+    ok.focus();
+  });
+}
+
+function uiAlert(message, opts = {}) {
+  return showModal({ title: '提示', kicker: '提示', message, okText: '知道了', ...opts });
+}
+
+function uiConfirm(message, opts = {}) {
+  return showModal({ title: '确认操作', kicker: '确认', message, confirm: true, ...opts });
+}
+
+function uiToast(message, type = 'ok') {
+  const el = $('#ui-toast');
+  if (!el) return;
+  el.textContent = message;
+  el.dataset.type = type;
+  el.hidden = false;
+  requestAnimationFrame(() => el.classList.add('is-on'));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.classList.remove('is-on');
+    setTimeout(() => { el.hidden = true; }, 180);
+  }, 2800);
+}
+
+let trajectoryEditId = null;
+
+function trajectoryEditRow(stop = {}, key = '') {
+  const value = (name) => escText(stop[name] || '');
+  return `<div class="traj-edit-row" data-key="${key}">
+    <input class="ui-input" data-f="date" value="${value('date')}" placeholder="年份" aria-label="年份" />
+    <input class="ui-input" data-f="place" value="${value('place')}" placeholder="地点" aria-label="地点" />
+    <input class="ui-input" data-f="title" value="${value('title')}" placeholder="标题" aria-label="标题" />
+    <textarea class="ui-input" data-f="detail" placeholder="一到两句具体细节" aria-label="细节">${value('detail')}</textarea>
+    <input class="ui-input" data-f="number" value="${value('number')}" placeholder="数字" aria-label="数字" />
+    <div class="row-actions">
+      <button type="button" data-move="-1" aria-label="上移">↑</button>
+      <button type="button" data-move="1" aria-label="下移">↓</button>
+      <button type="button" data-del aria-label="删除">×</button>
+    </div>
+  </div>`;
+}
+
+function trajectoryChapterRow(chapter = {}) {
+  const v = (name) => escText(chapter[name] || '');
+  return `<div class="traj-edit-chapter">
+    <input class="ui-input" data-c="label" value="${v('label')}" placeholder="章节名" aria-label="章节名" />
+    <input class="ui-input" data-c="range" value="${v('range')}" placeholder="时间范围" aria-label="时间范围" />
+    <input class="ui-input" data-c="before" type="number" min="1" value="${v('before') || 1}" aria-label="放在第几站前" />
+    <textarea class="ui-input" data-c="note" placeholder="一句本章内容" aria-label="本章内容">${v('note')}</textarea>
+    <textarea class="ui-input" data-c="quote" placeholder="题记（可空）" aria-label="题记">${v('quote')}</textarea>
+    <input class="ui-input" data-c="quoteBy" value="${v('quoteBy')}" placeholder="出处" aria-label="出处" />
+    <div class="row-actions"><button type="button" data-chapter-del aria-label="删除章节">×</button></div>
+  </div>`;
+}
+
+function trajectoryFigureRow(figure = {}, key = '') {
+  const v = (name) => escText(figure[name] || '');
+  return `<div class="traj-edit-figure" data-key="${key}">
+    <span class="fig-kind">${escText(figure.type || 'figure')}</span>
+    <input class="ui-input" data-g="title" value="${v('title')}" placeholder="图解标题" aria-label="图解标题" />
+    <textarea class="ui-input" data-g="note" placeholder="图下说明" aria-label="图下说明">${v('note')}</textarea>
+    <input class="ui-input" data-g="after" type="number" min="1" value="${v('after') || 1}" aria-label="放在第几站后" />
+    <div class="row-actions"><button type="button" data-figure-del aria-label="删除图解">×</button></div>
+  </div>`;
+}
+
+function switchTrajectoryTab(tab) {
+  document.querySelectorAll('[data-traj-tab]').forEach((b) => b.classList.toggle('active', b.dataset.trajTab === tab));
+  document.querySelectorAll('[data-traj-panel]').forEach((p) => { p.hidden = p.dataset.trajPanel !== tab; });
+  const add = $('#traj-editor-add');
+  if (add) {
+    add.hidden = tab === 'figures';
+    add.textContent = tab === 'chapters' ? '添加章节' : '添加一站';
+  }
+}
+
+async function openTrajectoryEditor(id) {
+  try {
+    const data = await api(`/api/job/${id}/trajectory`);
+    trajectoryEditId = id;
+    $('#traj-editor-title').textContent = data.trajectory.title || '编辑轨迹';
+    $('#traj-editor-msg').textContent = '';
+    $('#traj-editor-list').innerHTML = (data.trajectory.stops || []).map((s, i) => trajectoryEditRow(s, i)).join('');
+    $('#traj-editor-chapters').innerHTML = (data.trajectory.chapters || []).map((c) => trajectoryChapterRow(c)).join('');
+    $('#traj-editor-figures').innerHTML = (data.trajectory.figures || []).map((f, i) => trajectoryFigureRow(f, i)).join('');
+    switchTrajectoryTab('stops');
+    $('#traj-editor').hidden = false;
+    document.body.classList.add('modal-open');
+    $('#traj-editor-list').querySelector('input')?.focus();
+  } catch (err) {
+    uiAlert(err.message);
+  }
+}
+
+function closeTrajectoryEditor() {
+  $('#traj-editor').hidden = true;
+  document.body.classList.remove('modal-open');
+  trajectoryEditId = null;
+}
+
+function bindTrajectoryEditor() {
+  const root = $('#traj-editor');
+  if (!root || root.dataset.bound) return;
+  root.dataset.bound = '1';
+  root.querySelectorAll('[data-traj-close]').forEach((b) => b.addEventListener('click', closeTrajectoryEditor));
+  root.querySelectorAll('[data-traj-tab]').forEach((b) => b.addEventListener('click', () => switchTrajectoryTab(b.dataset.trajTab)));
+  $('#traj-editor-add').addEventListener('click', () => {
+    const tab = document.querySelector('[data-traj-tab].active')?.dataset.trajTab || 'stops';
+    if (tab === 'chapters') {
+      $('#traj-editor-chapters').insertAdjacentHTML('beforeend', trajectoryChapterRow({ before: 1 }));
+      $('#traj-editor-chapters').lastElementChild?.querySelector('input')?.focus();
+      return;
+    }
+    if (tab === 'figures') {
+      uiToast('图解暂不支持新增，可在生成时指定；这里可以改标题和位置', 'error');
+      return;
+    }
+    $('#traj-editor-list').insertAdjacentHTML('beforeend', trajectoryEditRow({}, ''));
+    $('#traj-editor-list').lastElementChild?.querySelector('input')?.focus();
+  });
+  $('#traj-editor-list').addEventListener('click', (e) => {
+    const row = e.target.closest('.traj-edit-row');
+    if (!row) return;
+    const move = e.target.closest('[data-move]');
+    if (move) {
+      const dir = Number(move.dataset.move);
+      if (dir < 0 && row.previousElementSibling) row.parentElement.insertBefore(row, row.previousElementSibling);
+      if (dir > 0 && row.nextElementSibling) row.parentElement.insertBefore(row.nextElementSibling, row);
+      return;
+    }
+    if (e.target.closest('[data-del]')) {
+      if ($('#traj-editor-list').children.length <= 5) return uiToast('至少保留 5 站', 'error');
+      row.remove();
+    }
+  });
+  $('#traj-editor-chapters').addEventListener('click', (e) => {
+    if (e.target.closest('[data-chapter-del]')) e.target.closest('.traj-edit-chapter')?.remove();
+  });
+  $('#traj-editor-figures').addEventListener('click', (e) => {
+    if (e.target.closest('[data-figure-del]')) e.target.closest('.traj-edit-figure')?.remove();
+  });
+  $('#traj-editor-save').addEventListener('click', async () => {
+    if (!trajectoryEditId) return;
+    const rows = [...$('#traj-editor-list').querySelectorAll('.traj-edit-row')];
+    if (rows.length < 5) return uiAlert('至少保留 5 站');
+    const stops = rows.map((row) => ({
+      key: row.dataset.key === '' ? null : Number(row.dataset.key),
+      date: row.querySelector('[data-f="date"]').value,
+      place: row.querySelector('[data-f="place"]').value,
+      title: row.querySelector('[data-f="title"]').value,
+      detail: row.querySelector('[data-f="detail"]').value,
+      number: row.querySelector('[data-f="number"]').value,
+    }));
+    const btn = $('#traj-editor-save');
+    btn.disabled = true;
+    btn.textContent = '保存中…';
+    try {
+      const res = await api(`/api/job/${trajectoryEditId}/trajectory`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          stops,
+          chapters: [...$('#traj-editor-chapters').querySelectorAll('.traj-edit-chapter')].map((row) => ({
+            label: row.querySelector('[data-c="label"]').value,
+            range: row.querySelector('[data-c="range"]').value,
+            before: Number(row.querySelector('[data-c="before"]').value) || 1,
+            note: row.querySelector('[data-c="note"]').value,
+            quote: row.querySelector('[data-c="quote"]').value,
+            quoteBy: row.querySelector('[data-c="quoteBy"]').value,
+          })),
+          figures: [...$('#traj-editor-figures').querySelectorAll('.traj-edit-figure')].map((row) => ({
+            key: row.dataset.key === '' ? null : Number(row.dataset.key),
+            title: row.querySelector('[data-g="title"]').value,
+            note: row.querySelector('[data-g="note"]').value,
+            after: Number(row.querySelector('[data-g="after"]').value) || 1,
+          })),
+        }),
+      });
+      closeTrajectoryEditor();
+      uiToast(`已保存 · ${res.sections} 站`);
+      renderShelf();
+    } catch (err) {
+      uiAlert(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '保存并重渲染';
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !root.hidden) closeTrajectoryEditor();
+  });
+}
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-edit-traj]');
+  if (btn) openTrajectoryEditor(btn.dataset.editTraj);
+});
+
+let verifyJobId = null;
+
+function verifyReportHtml(report) {
+  if (!report) return '';
+  const items = (report.issues || []).map((x) => `<div class="verify-issue">
+    <div class="verify-issue__head">
+      <b>第 ${x.stop || '?'} 站</b>
+      <span class="verify-verdict" data-v="${escText(x.verdict)}">${x.verdict === 'contradicted' ? '与资料矛盾' : '资料未支持'}</span>
+    </div>
+    <p>${escText(x.claim)}</p>
+    <small>${escText(x.note)}</small>
+  </div>`).join('');
+  return `<h4>${escText(report.summary || '核查完成')}</h4>
+    ${items || '<p class="hint">没有发现明确矛盾或无法支持的断言；仍建议回查原始资料。</p>'}`;
+}
+
+async function openVerifyPanel(id) {
+  try {
+    const job = await api(`/api/job/${id}`);
+    verifyJobId = id;
+    $('#verify-url').value = job.sourceUrl || '';
+    $('#verify-source').value = job.sourceText || '';
+    $('#verify-msg').textContent = job.verifyReport ? `上次核查：${job.verifyReport.issues?.length || 0} 处问题` : '';
+    $('#verify-result').innerHTML = verifyReportHtml(job.verifyReport);
+    $('#verify-panel').hidden = false;
+    document.body.classList.add('modal-open');
+    $('#verify-source').focus();
+  } catch (err) {
+    uiAlert(err.message);
+  }
+}
+
+function closeVerifyPanel() {
+  $('#verify-panel').hidden = true;
+  document.body.classList.remove('modal-open');
+  verifyJobId = null;
+}
+
+async function runVerify() {
+  if (!verifyJobId) return;
+  const btn = $('#verify-run');
+  const msg = $('#verify-msg');
+  btn.disabled = true;
+  btn.textContent = '核查中…';
+  msg.textContent = '正在抓取链接、读参考资料，可能需要一两分钟…';
+  try {
+    const data = await api(`/api/job/${verifyJobId}/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sourceText: $('#verify-source').value, url: $('#verify-url').value.trim() }),
+    });
+    if (data.needsSources) {
+      msg.textContent = data.message;
+      return;
+    }
+    msg.textContent = `已核对 ${data.report.checked} 站`;
+    $('#verify-result').innerHTML = verifyReportHtml(data.report);
+  } catch (err) {
+    msg.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '开始核查';
+  }
+}
+
+function bindVerifyPanel() {
+  const root = $('#verify-panel');
+  if (!root || root.dataset.bound) return;
+  root.dataset.bound = '1';
+  root.querySelectorAll('[data-verify-close]').forEach((b) => b.addEventListener('click', closeVerifyPanel));
+  $('#verify-run').addEventListener('click', runVerify);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !root.hidden) closeVerifyPanel();
+  });
+}
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-verify]');
+  if (btn) openVerifyPanel(btn.dataset.verify);
+});
+
+window.alert = (message) => {
+  uiAlert(String(message ?? ''));
+};
+
+function providerById(id) {
+  return state.providers.find((p) => p.id === id) || state.providers[0];
+}
+
+function switchTab(name) {
+  $$('.tab').forEach((t) => {
+    const active = t.dataset.tab === name;
+    t.classList.toggle('active', active);
+    t.setAttribute('aria-selected', String(active));
+  });
+  $$('.panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${name}`));
+  if (location.hash !== `#${name}`) history.replaceState(null, '', `#${name}`);
+  if (name === 'shelf') renderShelf();
+  if (name === 'edit') loadEditor();
+}
+
+$$('.tab').forEach((t) => t.addEventListener('click', () => switchTab(t.dataset.tab)));
+
+const MODE_COPY = {
+  trajectory: {
+    kicker: '一条线',
+    title: '先给这条线一个主题',
+    action: '先做一条线的选题单',
+    note: '先生成选题单，确认事实和角度后，再决定站数和配色。不会直接消耗整篇长文的费用。',
+  },
+  longform: {
+    kicker: '一篇长文',
+    title: '先给这篇长文一个主题',
+    action: '先做长文简报',
+    note: '先生成简报，确认后用视觉提纲展开成 6–12 节的长文。',
+  },
+  text: {
+    kicker: '从文本开始',
+    title: '把现成的文字放进来',
+    action: '',
+    note: '同一段文本重复生成会用缓存，不再消耗 token；中途失败可以从断点继续。',
+  },
+};
+
+function setMode(mode, { scroll = false } = {}) {
+  const copy = MODE_COPY[mode] || MODE_COPY.trajectory;
+  state.mode = mode;
+  state.source = mode === 'text' ? 'text' : 'topic';
+  $$('.mode-card').forEach((card) => card.classList.toggle('active', card.dataset.mode === mode));
+  $('#src-builtin').hidden = true;
+  $('#src-topic').hidden = mode === 'text';
+  $('#src-text').hidden = mode !== 'text';
+  $('#start-topic').hidden = mode === 'text';
+  $('#generate').hidden = mode !== 'text';
+  $('#composer-kicker').textContent = copy.kicker;
+  $('#composer-title').textContent = copy.title;
+  $('#composer-note').textContent = copy.note;
+  if (mode !== 'text') {
+    $('#start-topic').textContent = copy.action;
+    $('#topic-sections').value = mode === 'longform' ? '8' : '12';
+    $('#field-theme').hidden = mode !== 'trajectory';
+    $('#field-sections').hidden = mode !== 'longform';
+  }
+  updateGenerateState();
+  if (scroll) $('#composer').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+$$('.mode-card').forEach((card) => card.addEventListener('click', () => setMode(card.dataset.mode, { scroll: true })));
+
+$('#show-examples').addEventListener('click', () => {
+  state.mode = 'example';
+  state.source = 'builtin';
+  $('#src-builtin').hidden = false;
+  $('#src-topic').hidden = true;
+  $('#src-text').hidden = true;
+  $('#start-topic').hidden = true;
+  $('#generate').hidden = true;
+  $('#composer-kicker').textContent = '示例';
+  $('#composer-title').textContent = '先看一篇做好的长文';
+  updateGenerateState();
+});
+
+$('#edit-back').addEventListener('click', () => switchTab('shelf'));
+document.querySelector('.brand')?.addEventListener('click', (e) => { e.preventDefault(); switchTab('make'); });
+
+function updateModelHint() {
+  if (!ui.provider) return;
+  if (state.source === 'builtin') {
+    $('#model-hint').textContent = '示例长文已经做好了，直接打开即可。要生成新长文，选「粘贴 / 上传文本」。';
+    return;
+  }
+  const p = providerById(ui.provider._value());
+  const model = p.id === 'custom' ? $('#model-custom').value : ui.model._value();
+  const hasKey = state.config?.hasKey || $('#apikey').value.length > 0;
+  if (!hasKey && p.id !== 'ollama') {
+    $('#model-hint').innerHTML = '还没配置 key。去 <a href="#" id="goto-setup">设置</a> 填一个。';
+    $('#goto-setup')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      switchTab('setup');
+    });
+    return;
+  }
+  $('#model-hint').textContent = `当前：${p.name} · ${model || '未选择'}`;
+}
+
+function updateGenerateState() {
+  const btn = $('#generate');
+  const builtin = state.source === 'builtin';
+  const topic = state.source === 'topic';
+  btn.disabled = builtin || topic;
+  btn.textContent = builtin ? '示例长文无需生成' : topic ? '用上面的「先做选题单」' : '开始生成';
+  updateModelHint();
+}
+
+function fillModels() {
+  const p = providerById(ui.provider._value());
+  const isCustom = p.id === 'custom';
+
+  $('#provider-note').textContent = p.note || '';
+  $('#provider-note').hidden = !p.note;
+
+  ui.model._set(
+    isCustom ? [] : p.models.map((m) => ({ value: m, label: m })),
+    isCustom ? '' : state.config?.provider === p.id ? state.config.model : p.models[0],
+  );
+  $('#model-select').hidden = isCustom;
+  $('#model-custom').hidden = !isCustom;
+
+  if (isCustom) $('#model-custom').value = state.config?.model || '';
+
+  const base = $('#baseurl');
+  if (!base.value || state.config?.provider !== p.id) base.value = p.baseUrl;
+  base.placeholder = p.baseUrl || '把服务商给的接口地址粘贴到这里';
+}
+
+async function loadState() {
+  const data = await api('/api/state');
+  state.providers = data.providers;
+  state.config = data.config;
+  state.books = data.books;
+  state.jobs = data.jobs;
+
+  ui.provider = makeSelect($('#provider'), {
+    items: state.providers.map((p) => ({ value: p.id, label: p.name })),
+    value: data.config.provider,
+    label: '服务商',
+    onChange: () => {
+      const p = providerById(ui.provider._value());
+      $('#baseurl').value = p.baseUrl;
+      state.config = { ...state.config, provider: p.id };
+      fillModels();
+      updateModelHint();
+    },
+  });
+
+  ui.model = makeSelect($('#model-select'), {
+    items: [],
+    value: '',
+    label: '模型',
+    onChange: () => updateModelHint(),
+  });
+
+  ui.book = makeSelect($('#book-select'), {
+    items: state.books.map((b) => ({ value: b.id, label: b.name })),
+    value: state.books[0]?.id,
+    label: '示例长文',
+  });
+
+  fillModels();
+
+  $('#baseurl').value = data.config.baseUrl || providerById(data.config.provider).baseUrl;
+  if (data.config.provider === 'custom') $('#model-custom').value = data.config.model;
+
+  $('#key-state').textContent = data.config.hasKey
+    ? '已保存 key（不显示）。留空则沿用已保存的。'
+    : '还没有保存 key。';
+  $('#apikey').placeholder = data.config.hasKey ? '已保存，留空不修改' : data.config.keyHint || 'sk-...';
+  $('#folio-baseurl').value = data.config.folioBaseUrl || '';
+  $('#folio-mode').value = data.config.folioMode === 'book' ? 'book' : 'series';
+  $('#figure-style').value = data.config.figureStyle || 'standard';
+  $('#folio-state').textContent = data.config.hasFolioToken
+    ? '已保存 token（不显示）。发布时会创建一篇 folio 草稿并上传插图。'
+    : '还没有保存 token。发布前先在 folio 登录，从浏览器本地存储复制 token。';
+  $('#folio-token').placeholder = data.config.hasFolioToken ? '已保存，留空不修改' : '登录 folio 后从浏览器本地存储复制 token';
+  const q = data.config.qiniu || {};
+  $('#qiniu-ak').placeholder = q.hasAccessKey ? '已保存，留空不修改' : '七牛 AccessKey';
+  $('#qiniu-sk').placeholder = q.hasSecretKey ? '已保存，留空不修改' : '七牛 SecretKey';
+  $('#qiniu-bucket').value = q.bucket || '';
+  $('#qiniu-domain').value = q.domain || '';
+  $('#qiniu-prefix').value = q.prefix || 'trajectory';
+
+  updateGenerateState();
+  renderShelf();
+  showDraftBanner(data.jobs || []);
+  showRunningBanner(data.jobs || [], data.library || []);
+}
+
+function showRunningBanner(jobs, library) {
+  const el = $('#run-banner');
+  if (!el) return;
+  const job = jobs.find((j) => j.status === 'running');
+  const book = library.find((b) => b.status === 'running');
+  if (!job && !book) {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  const title = job?.title || book?.title || '未命名';
+  el.innerHTML = `正在生成《${escText(title)}》<button id="view-running">查看进度</button>`;
+  $('#view-running').addEventListener('click', () => {
+    switchTab('make');
+    if (job) showRunning(job, 'job', title);
+    else showRunning(book, 'book', title);
+  });
+}
+
+function showDraftBanner(jobs) {
+  const el = $('#draft-banner');
+  if (!el) return;
+  const draft = jobs.find((j) => j.status === 'draft');
+  const brief = jobs.find((j) => j.status === 'brief');
+  const item = draft || brief;
+  if (!item) {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  el.innerHTML = draft
+    ? `有一份还没画完的提纲：《${escText(draft.title || '未命名')}》<button id="open-draft">继续处理</button>`
+    : `有一份知识简报待确认：《${escText(brief.title || '未命名')}》<button id="open-brief">查看简报</button>`;
+  $('#open-draft')?.addEventListener('click', async () => {
+    const job = await api(`/api/job/${draft.id}`).catch(() => null);
+    if (!job) return;
+    switchTab('make');
+    showOutline(job, job.title || '未命名');
+  });
+  $('#open-brief')?.addEventListener('click', async () => {
+    const job = await api(`/api/job/${brief.id}`).catch(() => null);
+    if (!job) return;
+    switchTab('make');
+    showTopicBrief(job);
+  });
+}
+
+async function saveConfig() {
+  const p = providerById(ui.provider._value());
+  const model = p.id === 'custom' ? $('#model-custom').value.trim() : ui.model._value();
+  const apiKey = $('#apikey').value.trim();
+  const body = {
+    provider: p.id,
+    model,
+    baseUrl: $('#baseurl').value.trim() || p.baseUrl,
+    figureStyle: $('#figure-style')?.value || 'standard',
+    folioBaseUrl: $('#folio-baseurl').value.trim(),
+    folioMode: $('#folio-mode').value,
+  };
+  if (apiKey) body.apiKey = apiKey;
+  const folioToken = $('#folio-token').value.trim();
+  if (folioToken) body.folioToken = folioToken;
+  const data = await api('/api/config', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  state.config = data.config;
+  $('#apikey').value = '';
+  $('#key-state').textContent = '已保存 key（不显示）。留空则沿用已保存的。';
+  $('#apikey').placeholder = '已保存，留空不修改';
+  $('#folio-token').value = '';
+  $('#folio-token').placeholder = state.config?.hasFolioToken ? '已保存，留空不修改' : '登录 folio 后从浏览器本地存储复制 token';
+  updateModelHint();
+  $('#setup-msg').textContent = '已保存。key 与 token 只存在本机的 .data/config.json。';
+}
+
+$('#save-config').addEventListener('click', async () => {
+  try {
+    await saveConfig();
+  } catch (err) {
+    $('#setup-msg').textContent = err.message;
+  }
+});
+
+$('#qiniu-save').addEventListener('click', async () => {
+  const msg = $('#qiniu-msg');
+  msg.textContent = '保存中…';
+  try {
+    const res = await api('/api/config', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        qiniu: {
+          accessKey: $('#qiniu-ak').value.trim(),
+          secretKey: $('#qiniu-sk').value.trim(),
+          bucket: $('#qiniu-bucket').value.trim(),
+          domain: $('#qiniu-domain').value.trim(),
+          prefix: $('#qiniu-prefix').value.trim() || 'trajectory',
+        },
+      }),
+    });
+    state.config = res.config;
+    $('#qiniu-ak').value = '';
+    $('#qiniu-sk').value = '';
+    $('#qiniu-ak').placeholder = res.config.qiniu.hasAccessKey ? '已保存，留空不修改' : '七牛 AccessKey';
+    $('#qiniu-sk').placeholder = res.config.qiniu.hasSecretKey ? '已保存，留空不修改' : '七牛 SecretKey';
+    msg.textContent = '七牛配置已保存。';
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+});
+
+$('#qiniu-test').addEventListener('click', async () => {
+  const msg = $('#qiniu-msg');
+  msg.textContent = '测试中…';
+  try {
+    const res = await api('/api/qiniu/test', { method: 'POST' });
+    msg.textContent = `连接成功：${res.bucket}${res.region ? ` · ${res.region}` : ''}`;
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+});
+
+async function publishToQiniu(id, btn) {
+  const label = btn?.textContent || '';
+  if (btn) { btn.disabled = true; btn.textContent = '发布中…'; }
+  try {
+    const res = await api(`/api/job/${id}/publish/qiniu`, { method: 'POST' });
+    try { await navigator.clipboard.writeText(res.url); } catch {}
+    uiToast('已发布，链接已复制');
+    window.open(res.url, '_blank', 'noopener');
+    renderShelf();
+  } catch (err) {
+    uiAlert(err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = label; }
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-publish-qiniu]');
+  if (btn) publishToQiniu(btn.dataset.publishQiniu, btn);
+});
+
+$('#cache-info').addEventListener('click', async () => {
+  const msg = $('#cache-msg');
+  msg.textContent = '读取中…';
+  try {
+    const data = await api('/api/cache');
+    msg.textContent = `模型缓存：${data.files} 个文件 · ${(data.bytes / 1024 / 1024).toFixed(1)} MB。`;
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+});
+
+$('#cache-clear').addEventListener('click', async () => {
+  if (!(await uiConfirm('清理模型缓存？之后同样的内容会重新调用模型。'))) return;
+  const msg = $('#cache-msg');
+  msg.textContent = '清理中…';
+  try {
+    const data = await api('/api/cache', { method: 'DELETE' });
+    msg.textContent = `已清理 ${data.removed} 个缓存文件。`;
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+});
+
+$('#test-config').addEventListener('click', async () => {
+  const msg = $('#setup-msg');
+  msg.textContent = '测试中…';
+  try {
+    const p = providerById(ui.provider._value());
+    const model = p.id === 'custom' ? $('#model-custom').value.trim() : ui.model._value();
+    const res = await api('/api/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        config: {
+          provider: p.id,
+          model,
+          baseUrl: $('#baseurl').value.trim() || p.baseUrl,
+          apiKey: $('#apikey').value.trim() || undefined,
+        },
+      }),
+    });
+    msg.textContent = `连接成功，模型回了一句：${res.sample || 'ok'}`;
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+});
+
+$('#refresh-models').addEventListener('click', async () => {  const p = providerById(ui.provider._value());
+  const msg = $('#setup-msg');
+  msg.textContent = '拉取中…';
+  try {
+    const data = await api(`/api/models?provider=${encodeURIComponent(p.id)}`);
+    if (data.models?.length && p.id !== 'custom') {
+      const currentModel = ui.model._value();
+      const next = data.models.includes(currentModel) ? currentModel : data.models[0];
+      ui.model._set(
+        data.models.map((m) => ({ value: m, label: m })),
+        next,
+      );
+    }
+    msg.textContent = data.note || '已更新';
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+});
+
+$('#backup').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = '/api/backup';
+  a.download = 'illustrated-book-backup.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  $('#backup-msg').textContent = '已开始下载。放到别的目录再存一份更保险。';
+});
+
+$('#restore-btn').addEventListener('click', () => $('#restore-file').click());
+
+$('#restore-file').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const res = await api('/api/restore', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    $('#backup-msg').textContent = `恢复完成：${res.jobs} 个任务、${res.books || 0} 个合集。`;
+    await loadState();
+  } catch (err) {
+    $('#backup-msg').textContent = `恢复失败：${err.message}`;
+  } finally {
+    e.target.value = '';
+  }
+});
+
+$('#make-book').addEventListener('click', async () => {
+  const picks = [...document.querySelectorAll('[data-check]:checked')].map((x) => Number(x.dataset.check));
+  if (picks.length === 0) return alert('至少选一篇');
+  if (!(await uiConfirm(`生成 ${picks.length} 篇会逐篇调用模型，可能消耗较多 token。继续？`))) return;
+  const chapters = picks.map((i) => state.ingest[i]).map((c) => ({ title: c.title, text: c.text, truncated: Boolean(c.truncated) }));
+  const btn = $('#make-book');
+  btn.disabled = true;
+  btn.textContent = '生成中…';
+  $('#book-msg').textContent = '';
+  try {
+    const res = await api('/api/book', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: $('#title').value || '未命名', chapters, style: $('#figure-style')?.value || 'standard' }),
+    });
+    showRunning(
+      { id: res.bookId, title: $('#title').value || '未命名', chapters: picks.length, current: 0, stage: '准备' },
+      'book',
+      $('#title').value || '未命名',
+    );
+    await pollBook(res.bookId, $('#title').value || '未命名');
+  } catch (err) {
+    $('#book-msg').textContent = `失败：${err.message}`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '生成合集';
+  }
+});
+
+async function pollBook(bookId, title = '') {
+  const box = $('#book-msg');
+  let failures = 0;
+  for (;;) {
+    let b = null;
+    try {
+      b = await api(`/api/book/${bookId}`);
+      failures = 0;
+    } catch (err) {
+      failures += 1;
+      if (failures > 10) throw err;
+      box.textContent = `连接中断，正在重试（${failures}/10）…`;
+      await wait(Math.min(2000 * failures, 8000));
+      continue;
+    }
+    const stage = b.stage ? ` · ${b.stage}` : '';
+    box.textContent = `第 ${Math.min((b.current || 0) + 1, b.total)}/${b.total} 篇${
+      b.status === 'done' ? ' · 完成' : b.status === 'error' ? ' · 有篇失败' : ' · 生成中'
+    }${stage}`;
+    const stageEl = $('#run-stage');
+    if (stageEl) stageEl.textContent = box.textContent;
+    showLog(b.log || []);
+    if (b.status === 'done') {
+      showBookResult(b);
+      renderShelf();
+      await loadState().catch(() => {});
+      return b;
+    }
+    if (b.status === 'error') {
+      showBookResult(b, true);
+      renderShelf();
+      await loadState().catch(() => {});
+      return b;
+    }
+    await wait(3000);
+  }
+}
+
+$('#open-book').addEventListener('click', async () => {
+  try {
+    const res = await api('/api/generate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'builtin', bookId: ui.book._value() }),
+    });
+    window.open(res.url, '_blank');
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+$('#file-btn').addEventListener('click', () => $('#file').click());
+
+function fileToBase64(file) {
+  return file.arrayBuffer().then((buf) => {
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  });
+}
+
+$('#file').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  $('#file-name').textContent = file.name;
+  if (!$('#title').value) $('#title').value = file.name.replace(/\.[^.]+$/, '');
+  $('#chapter-box').hidden = true;
+
+  if (!/\.(pdf|epub)$/i.test(file.name)) {
+    $('#text').value = await file.text();
+    return;
+  }
+
+  $('#file-name').textContent = `${file.name} · 解析中…`;
+  try {
+    const data = await fileToBase64(file);
+    const res = await api('/api/ingest', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: file.name, data }),
+    });
+    $('#file-name').textContent = `${file.name} · 共 ${res.chapters.length} 篇`;
+    state.ingest = res.chapters;
+    $('#chapter-list').innerHTML = res.chapters
+      .map(
+        (c) =>
+          `<label class="chapter-row"><input type="checkbox" data-check="${c.index}" checked /><span class="name" data-chapter="${c.index}">${escText(c.title)}</span><span class="chars">${
+            c.truncated ? `超长，仅用前 ${(60000 / 10000).toFixed(0)} 万字` : `${c.chars} 字`
+          }</span></label>`,
+      )
+      .join('');
+    $('#chapter-box').hidden = false;
+    $('#make-book').hidden = false;
+    $('#chapter-list').querySelectorAll('[data-chapter]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const chapter = res.chapters[Number(b.dataset.chapter)];
+        $('#title').value = chapter.title;
+        $('#text').value = chapter.text;
+        $('#file-name').textContent = `${file.name} · ${chapter.title}（${chapter.chars} 字）`;
+      }),
+    );
+  } catch (err) {
+    $('#file-name').textContent = `解析失败：${err.message}`;
+  }
+});
+
+function showLog(lines) {
+  const el = $('#log');
+  el.hidden = false;
+  el.textContent = lines.join('\n');
+  el.scrollTop = el.scrollHeight;
+}
+
+async function downloadMarkdown(btn, payload, filename) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '导出中…';
+  try {
+    const res = await fetch('/api/export/markdown', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || '导出失败');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    btn.textContent = '已导出';
+    setTimeout(() => {
+      btn.disabled = false;
+      btn.textContent = label;
+    }, 1500);
+  } catch (err) {
+    alert(err.message);
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+async function downloadFolioLayout(btn, payload, filename) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '导出中…';
+  try {
+    const res = await fetch('/api/export/folio', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || '导出失败');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    btn.textContent = '已导出';
+    setTimeout(() => {
+      btn.disabled = false;
+      btn.textContent = label;
+    }, 1500);
+  } catch (err) {
+    alert(err.message);
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+async function publishToFolio(btn, bookId, layout = false) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '发布中…';
+  try {
+    const res = await api('/api/publish/folio', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ bookId, layout }),
+    });
+    btn.textContent = res.mode === 'series' ? '已建系列' : layout ? '已建布局草稿' : '已建草稿';
+    const openUrl = res.mode === 'series' ? res.seriesUrl || res.items?.[0]?.url : res.url;
+    if (openUrl) window.open(openUrl, '_blank');
+    setTimeout(() => {
+      btn.disabled = false;
+      btn.textContent = label;
+    }, 2000);
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = label;
+    if (/Folio|token|地址/i.test(err.message)) {
+      if (await uiConfirm(`${err.message}\n\n现在去设置吗？`)) switchTab('setup');
+    } else {
+      alert(err.message);
+    }
+  }
+}
+
+function showBookResult(book, partial = false) {
+  const box = $('#result');
+  box.hidden = false;
+  const stats = book.stats
+    ? `模型调用 ${book.stats.calls} 次${book.stats.input ? ` · 输入 ${book.stats.input} tokens · 输出 ${book.stats.output} tokens` : ''}`
+    : '';
+  const dup = book.duplicates?.length ? `<p class="hint">发现 ${book.duplicates.length} 处跨篇重复，可在「编辑」里查看。</p>` : '';
+  const chapters = book.chapters || [];
+  const failed = (book.failed || chapters.filter((c) => c.status === 'error').map((c) => c.title)).filter(Boolean);
+  const maxCalls = Math.max(...chapters.map((c) => c.stats?.calls || 0), 1);
+  const usage = chapters.some((c) => c.stats)
+    ? `<div class="usage">
+        <div class="usage-head">各篇用量</div>
+        ${chapters
+          .map((c) => {
+            const st = c.stats || {};
+            const pct = Math.round(((st.calls || 0) / maxCalls) * 100);
+            return `<div class="usage-row">
+              <span class="usage-name">${escText(c.title)}</span>
+              <span class="usage-bar"><i style="width:${pct}%"></i></span>
+              <span class="usage-num">${st.calls || 0} 次${st.input ? ` · ${Math.round(st.input / 1000)}k in` : ''}</span>
+            </div>`;
+          })
+          .join('')}
+      </div>`
+    : '';
+  box.innerHTML = `<h3>《${escText(book.title)}》${partial ? '部分生成' : '生成好了'}</h3>
+    <p class="hint">${chapters.length} 篇 · ${book.sections || 0} 节${stats ? ` · ${stats}` : ''}</p>
+    ${
+      partial
+        ? `<div class="review"><b>未完成</b><p>${escText(book.error || '有篇生成失败')}</p>${
+            failed.length ? `<p>失败篇：${failed.map(escText).join('、')}</p>` : ''
+          }</div>`
+        : ''
+    }
+    ${dup}
+    ${usage}
+    ${
+      book.warnings?.length
+        ? `<div class="review"><b>排版提示</b>${book.warnings.map((w) => `<p>${escText(w)}</p>`).join('')}</div>`
+        : ''
+    }
+    <div class="ver-list">
+      <div class="ver-item">
+        <div class="ver-name">合集<span>${chapters.length} 篇</span></div>
+        ${book.url ? `<button class="primary" data-open="${book.url}">打开</button>` : ''}
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      ${partial ? `<button class="primary" id="resume-book-result">继续生成失败部分</button>` : ''}
+      ${
+        book.url
+          ? `<button data-export-book="${book.id}">导出网页包</button>
+             <button data-export-md="${book.id}">导出 Markdown</button>
+             <button data-publish-folio="${book.id}">发布到 Folio</button>`
+          : ''
+      }
+    </div>`;
+  $('#resume-book-result')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '继续中…';
+    try {
+      await api(`/api/book/${book.id}/resume`, { method: 'POST' });
+      showRunning(
+        { id: book.id, title: book.title, current: book.current || 0, chapters: chapters.length, stage: '继续生成' },
+        'book',
+        book.title,
+      );
+      await pollBook(book.id, book.title);
+    } catch (err) {
+      alert(err.message);
+      btn.disabled = false;
+      btn.textContent = '继续生成失败部分';
+    }
+  });
+  box.querySelectorAll('[data-open]').forEach((b) =>
+    b.addEventListener('click', () => window.open(b.dataset.open, '_blank')),
+  );
+  box.querySelectorAll('[data-export-md]').forEach((b) =>
+    b.addEventListener('click', () => downloadMarkdown(b, { bookId: b.dataset.exportMd }, `book-${b.dataset.exportMd}-markdown.zip`)),
+  );
+  box.querySelectorAll('[data-export-folio]').forEach((b) =>
+    b.addEventListener('click', () =>
+      downloadFolioLayout(b, { bookId: b.dataset.exportFolio }, `book-${b.dataset.exportFolio}-folio-layout.zip`),
+    ),
+  );
+  box.querySelectorAll('[data-publish-folio]').forEach((b) =>
+    b.addEventListener('click', () => publishToFolio(b, b.dataset.publishFolio)),
+  );
+  box.querySelectorAll('[data-publish-folio-layout]').forEach((b) =>
+    b.addEventListener('click', () => publishToFolio(b, b.dataset.publishFolioLayout, true)),
+  );
+  box.querySelectorAll('[data-export-book]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      const res = await fetch('/api/export', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ bookId: b.dataset.exportBook }),
+      });
+      if (!res.ok) return alert('导出失败');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `book-${b.dataset.exportBook}.zip`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }),
+  );
+}
+
+async function downloadXhsZip(id, btn) {
+  const label = btn?.textContent || '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '生成中…';
+  }
+  uiToast('正在生成 18 张 3:4 卡片，约 15 秒');
+  try {
+    const res = await fetch('/api/export/xhs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id, count: 18 }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || '导出失败');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `xhs-${id}.zip`;
+    a.click();
+    URL.revokeObjectURL(url);
+    const cards = res.headers.get('x-xhs-cards') || '18';
+    uiToast(`已导出 ${cards} 张，解开 ZIP 直接上传`);
+  } catch (err) {
+    uiAlert(err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  }
+}
+
+async function downloadTrajectoryZip(id) {
+  const res = await fetch('/api/export/trajectory', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id }),
+  });
+  if (!res.ok) return uiAlert('导出失败');
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `trajectory-${id}.zip`;
+  a.click();
+  URL.revokeObjectURL(url);
+  uiToast('网页包已开始下载');
+}
+
+function showTrajectoryResult(job, title) {
+  const box = $('#result');
+  box.hidden = false;
+  revealResult();
+  const url = job.urls?.story || job.urls?.doc || job.urls?.study;
+  const theme = job.trajectory?.theme || 'terracotta';
+  const themeNames = { terracotta: '陶土橙', indigo: '靛蓝', jade: '玉绿', crimson: '绯红' };
+  box.innerHTML = `<h3>《${escText(job.title || title || '长图轨迹')}》轨迹长图好了</h3>
+    <p class="hint">${job.sections || 0} 站 · ${escText(themeNames[theme] || theme)} · 一条主线，往下滚动阅读。</p>
+    <div class="ver-list">
+      <div class="ver-item">
+        <div class="ver-name">长图轨迹<span>${job.sections || 0} 站</span></div>
+        ${url ? `<button class="primary" data-open="${url}">打开长图</button>` : ''}
+        ${job.qiniuUrl ? `<a class="text-btn" href="${job.qiniuUrl}" target="_blank" rel="noopener">七牛链接</a>` : ''}
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button data-export-traj="${job.id}">导出网页包</button>
+      <button data-export-xhs="${job.id}">小红书 18 张</button>
+      <button data-publish-qiniu="${job.id}">发布到七牛</button>
+      <button data-verify="${job.id}">核查资料</button>
+      <button data-edit-traj="${job.id}">编辑轨迹</button>
+      <button class="ghost" data-retraj="${job.id}">重做一遍</button>
+    </div>
+    ${
+      job.trajectoryCheck && !job.trajectoryCheck.ok
+        ? `<div class="review"><b>自检</b>${job.trajectoryCheck.issues.map((x) => `<p>${x.stop ? `第 ${x.stop} 站 · ` : ''}${escText(x.message)}</p>`).join('')}</div>`
+        : ''
+    }`;
+  box.querySelectorAll('[data-open]').forEach((b) =>
+    b.addEventListener('click', () => window.open(b.dataset.open, '_blank')),
+  );
+  box.querySelectorAll('[data-export-traj]').forEach((b) =>
+    b.addEventListener('click', () => downloadTrajectoryZip(b.dataset.exportTraj)),
+  );
+  box.querySelectorAll('[data-export-xhs]').forEach((b) =>
+    b.addEventListener('click', () => downloadXhsZip(b.dataset.exportXhs, b)),
+  );
+  box.querySelectorAll('[data-retraj]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      if (!(await uiConfirm('重新生成这条轨迹？会覆盖当前版本。'))) return;
+      const btn = b;
+      btn.disabled = true;
+      btn.textContent = '重做中…';
+      try {
+        await api(`/api/topic/${job.id}/trajectory`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sectionCount: job.sections || 12, theme }),
+        });
+        showLog(['已提交，重新规划长图轨迹…']);
+        showRunning({ id: job.id, title: job.title, stage: '重新规划轨迹' }, 'job', job.title);
+        await pollJob(job.id, job.title);
+      } catch (err) {
+        uiAlert(err.message);
+        btn.disabled = false;
+        btn.textContent = '重做一遍';
+      }
+    }),
+  );
+}
+
+function showResult(job, title) {
+  const box = $('#result');
+  box.hidden = false;
+  revealResult();
+  const bookTitle = job.title || title || '未命名长文';
+  const rows = [['网页长文', job.urls?.doc || job.urls?.study, job.sections]];
+  box.innerHTML = `<h3>《${escText(bookTitle)}》生成好了</h3>
+    <p class="hint">先通读一遍，重点看图有没有和文字对不上。</p>
+    ${job.truncated ? '<p class="hint">正文超过 6 万字，本次只使用了前 6 万字。</p>' : ''}
+    <div class="ver-list">
+      ${rows
+        .map(
+          ([name, url, sections]) => `<div class="ver-item">
+            <div class="ver-name">${name}<span>${sections || ''} 节</span></div>
+            <button class="primary" data-open="${url}">打开</button>
+          </div>`,
+        )
+        .join('')}
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button data-regen="figures">重新配图</button>
+      <button data-regen="all" class="ghost">重新生成</button>
+      <button data-export="${job.id}">导出网页包</button>
+    </div>
+    ${job.review && (!job.review.ok || job.review.missing?.length || job.review.wrong?.length) ? `<div class="review">
+        <b>自检</b>
+        ${job.review.note ? `<p>${escText(job.review.note)}</p>` : ''}
+        ${job.review.missing?.length ? `<p>可能漏讲：${job.review.missing.map(escText).join('；')}</p>` : ''}
+        ${job.review.wrong?.length ? `<p>可能讲错：${job.review.wrong.map(escText).join('；')}</p>` : ''}
+      </div>` : ''}
+    ${job.warnings?.length ? `<div class="review">
+        <b>排版提示</b>
+        ${job.warnings.map((w) => `<p>${escText(w)}</p>`).join('')}
+      </div>` : ''}
+    ${job.claims && job.claims.length ? `<div class="review">
+        <b>待核实</b>
+        ${job.claims.map((c) => `<p>#${c.index} ${c.verdict === 'wrong' ? '可能讲错' : '原文未提'}：${escText(c.note)}</p>`).join('')}
+      </div>` : ''}`;
+  box.querySelectorAll('[data-open]').forEach((b) =>
+    b.addEventListener('click', () => window.open(b.dataset.open, '_blank')),
+  );
+  box.querySelectorAll('[data-export]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      const res = await fetch('/api/export', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: b.dataset.export }),
+      });
+      if (!res.ok) return alert('导出失败');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `book-${b.dataset.export}.zip`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }),
+  );
+  box.querySelectorAll('[data-regen]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      const scope = b.dataset.regen;
+      if (!(await uiConfirm(scope === 'all' ? '重新生成会重新理解原文并重写讲稿，会消耗较多 token。继续？' : '重新配图会重新调用模型生成插图。继续？'))) return;
+      const label = b.textContent;
+      b.disabled = true;
+      b.textContent = scope === 'all' ? '重新生成中…' : '重新配图中…';
+      try {
+        await api(`/api/job/${job.id}/regenerate`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ scope }),
+        });
+        await pollJob(job.id, title);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        b.disabled = false;
+        b.textContent = label;
+      }
+    }),
+  );
+}
+
+function showRunning(target, kind, title) {
+  const box = $('#result');
+  box.hidden = false;
+  const name = escText(target.title || title || '未命名');
+  box.innerHTML = `<h3>《${name}》${kind === 'book' ? '正在生成长文' : '正在生成'}</h3>
+    <p class="hint" id="run-stage">${
+      kind === 'book'
+        ? `第 ${(target.current || 0) + 1}/${Array.isArray(target.chapters) ? target.chapters.length : target.chapters || target.total || '?'} 篇${target.stage ? ` · ${escText(target.stage)}` : ''}`
+        : escText(target.stage || '准备') + (target.progress?.total ? ` · ${target.progress.done || 0}/${target.progress.total} 张图` : '')
+    }</p>
+    <p class="hint">可以离开这个标签页，作品里会保留进度。</p>
+    <div class="row"><button id="cancel-run">取消</button></div>`;
+  revealResult();
+  $('#cancel-run').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '取消中…';
+    try {
+      await api(`/api/${kind}/${target.id}/cancel`, { method: 'POST' });
+      btn.textContent = '已请求取消';
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = '取消';
+      alert(err.message);
+    }
+  });
+}
+
+async function pollJob(id, title) {
+  let failures = 0;
+  for (;;) {
+    let job = null;
+    try {
+      job = await api(`/api/job/${id}`);
+      failures = 0;
+    } catch (err) {
+      failures += 1;
+      if (failures > 10) throw err;
+      showLog([`连接中断，正在重试（${failures}/10）…`]);
+      await wait(Math.min(2000 * failures, 8000));
+      continue;
+    }
+    showLog(job.log || []);
+    const stageEl = $('#run-stage');
+    if (stageEl) {
+      const progress = job.progress?.total ? ` · ${job.progress.done || 0}/${job.progress.total} 张图` : '';
+      stageEl.textContent = `${job.stage || '生成中'}${progress}`;
+    }
+    if (job.status === 'done') {
+      const finalTitle = job.title || title;
+      state.jobs.unshift({ id, status: 'done', urls: job.urls, sections: job.sections, pages: job.pages, output: job.output, title: finalTitle });
+      if (job.output === 'trajectory') showTrajectoryResult(job, finalTitle);
+      else showResult(job, finalTitle);
+      renderShelf();
+      showRunningBanner([], []);
+      return;
+    }
+    if (job.status === 'draft') {
+      showOutline(job, job.title || title);
+      return;
+    }
+    if (job.status === 'brief') {
+      showTopicBrief(job);
+      renderShelf();
+      return;
+    }
+    if (job.status === 'error') {
+      showError(job, job.title || title);
+      renderShelf();
+      await loadState().catch(() => {});
+      return;
+    }
+    await wait(1200);
+  }
+}
+
+function showTopicBrief(job) {
+  const box = $('#result');
+  box.hidden = false;
+  const brief = job.brief || {};
+  const list = (items, render) => (items && items.length ? items.map(render).join('') : '<p class="hint">暂无</p>');
+  const sources = brief.sources || [];
+  const uncertain = brief.uncertain || [];
+  box.innerHTML = `<div class="eyebrow">选题单</div><h3>《${escText(brief.title || job.title || job.topic || '未命名')}》</h3>
+    <p class="hint">先确认事实和角度，再决定做成一条线还是一篇长文。有不确定项时，建议先补参考资料。</p>
+    ${brief.thesis ? `<p class="lead">${escText(brief.thesis)}</p>` : ''}
+    ${brief.summary ? `<p class="hint">${escText(brief.summary)}</p>` : ''}
+    <details class="brief-more"><summary>调研资料 <span>概念、事件、关系、来源</span></summary>
+    <div class="outline">
+      <div class="text-block">
+        <h3>核心概念</h3>
+        ${list(brief.concepts, (c) => `<p><b>${escText(c.name)}</b>：${escText(c.definition)}${c.why ? `<span class="hint">（${escText(c.why)}）</span>` : ''}</p>`)}
+      </div>
+      ${
+        brief.events?.length
+          ? `<div class="text-block"><h3>时间线 / 事件</h3>${list(brief.events, (e) => `<p><b>${escText(e.at || '—')}</b> · ${escText(e.label)}${e.note ? `：${escText(e.note)}` : ''}</p>`)}</div>`
+          : ''
+      }
+      ${
+        brief.relations?.length
+          ? `<div class="text-block"><h3>关系</h3>${list(brief.relations, (r) => `<p>${escText(r.from)} → ${escText(r.to)}（${escText(r.kind)}）${r.note ? `：${escText(r.note)}` : ''}</p>`)}</div>`
+          : ''
+      }
+      ${
+        brief.processes?.length
+          ? `<div class="text-block"><h3>流程</h3>${list(brief.processes, (p) => `<p><b>${escText(p.name)}</b>：${p.steps.map(escText).join(' → ')}</p>`)}</div>`
+          : ''
+      }
+      ${
+        brief.comparisons?.length
+          ? `<div class="text-block"><h3>对比</h3>${list(brief.comparisons, (c) => `<p><b>${escText(c.a)}</b> vs <b>${escText(c.b)}</b>：${escText((c.dimensions || []).join('、'))}${c.note ? `（${escText(c.note)}）` : ''}</p>`)}</div>`
+          : ''
+      }
+      ${
+        brief.numbers?.length
+          ? `<div class="text-block"><h3>数字 / 指标</h3>${list(brief.numbers, (n) => `<p><b>${escText(n.label)}</b>：${escText(n.value)}${n.note ? `（${escText(n.note)}）` : ''}</p>`)}</div>`
+          : ''
+      }
+      ${
+        brief.misconceptions?.length
+          ? `<div class="text-block"><h3>常见误解</h3>${list(brief.misconceptions, (m) => `<p><s>${escText(m.claim)}</s> → ${escText(m.correction)}</p>`)}</div>`
+          : ''
+      }
+      ${
+        sources.length
+          ? `<div class="text-block"><h3>来源</h3>${list(sources, (s) => `<p>${escText(s.title)}${s.note ? `：${escText(s.note)}` : ''}</p>`)}</div>`
+          : ''
+      }
+      ${
+        uncertain.length
+          ? `<div class="text-block"><h3>待核实 / 有争议</h3>${list(uncertain, (u) => `<p>${escText(u)}</p>`)}</div>`
+          : ''
+      }
+    </div></details>
+    <label for="brief-note">补充要求（可空）</label>
+    <textarea id="brief-note" class="ui-input" rows="3" placeholder="例如：重点讲双缓存树；不要展开 hooks；面向非技术读者"></textarea>
+    <div class="row" style="margin-top:12px; gap:12px; align-items:end">
+      <div>
+        <label for="traj-stops">轨迹站点</label>
+        <select id="traj-stops" class="ui-input">
+          <option value="0" selected>自动 · 按内容决定</option>
+          <option value="8">8 站 · 短</option>
+          <option value="12">12 站 · 中</option>
+          <option value="16">16 站 · 长</option>
+          <option value="20">20 站 · 更丰富</option>
+          <option value="24">24 站 · 很丰富</option>
+          <option value="30">30 站 · 尽可能完整</option>
+        </select>
+      </div>
+      <div>
+        <label for="traj-theme">轨迹主题色</label>
+        <select id="traj-theme" class="ui-input">
+          ${['terracotta', 'indigo', 'jade', 'crimson'].map((t) => `<option value="${t}"${(job.trajectoryTheme || 'terracotta') === t ? ' selected' : ''}>${{ terracotta: '陶土橙', indigo: '靛蓝', jade: '玉绿', crimson: '绯红' }[t]}</option>`).join('')}
+        </select>
+      </div>
+    </div>
+    <p class="hint">站数由内容决定：通常 8–16，材料足够可以到 30；也可以手动锁定。</p>
+    <div class="row" style="margin-top:12px">
+      <button class="${state.mode === 'longform' ? 'primary' : 'ghost'}" id="make-topic-outline">写成长文</button>
+      <button class="${state.mode === 'longform' ? 'ghost' : 'primary'}" id="make-trajectory">生成一条线</button>
+    </div>`;
+  $('#make-topic-outline').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '规划中…';
+    try {
+      await api(`/api/topic/${job.id}/outline`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          note: $('#brief-note')?.value.trim() || '',
+          sectionCount: Number($('#topic-sections')?.value) || Number(job.sectionCount) || 8,
+        }),
+      });
+      showLog(['已确认知识简报，开始规划视觉提纲…']);
+      showRunning({ id: job.id, title: job.title, stage: '规划视觉提纲' }, 'job', job.title);
+      await pollJob(job.id, job.title);
+    } catch (err) {
+      alert(err.message);
+      btn.disabled = false;
+      btn.textContent = '写成长文';
+    }
+  });
+
+  revealResult();
+  $('#make-trajectory').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '规划中…';
+    try {
+      await api(`/api/topic/${job.id}/trajectory`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          sectionCount: Number($('#traj-stops')?.value) || 0,
+          theme: $('#traj-theme')?.value || job.trajectoryTheme || 'terracotta',
+        }),
+      });
+      showLog(['已确认知识简报，开始规划长图轨迹…']);
+      showRunning({ id: job.id, title: job.title, stage: '规划长图轨迹' }, 'job', job.title);
+      await pollJob(job.id, job.title);
+    } catch (err) {
+      alert(err.message);
+      btn.disabled = false;
+      btn.textContent = '生成一条线';
+    }
+  });
+}
+
+function showOutline(job, title) {
+  const box = $('#result');
+  box.hidden = false;
+  const blocks = job.blocks || [];
+  const rowHtml = (b, id) => `<div class="outline-row" data-row data-id="${id}">
+      <span class="outline-no"></span>
+      <input data-field="title" aria-label="观点标题" value="${escText(b.title || '')}" />
+      <input data-field="claim" aria-label="一句话主张" value="${escText(b.claim || '')}" />
+      <div class="outline-actions">
+        <button type="button" class="mini" data-move="-1" title="上移" aria-label="上移">↑</button>
+        <button type="button" class="mini" data-move="1" title="下移" aria-label="下移">↓</button>
+        <button type="button" class="mini" data-remove title="删除" aria-label="删除">✕</button>
+      </div>
+    </div>`;
+  box.innerHTML = `<h3>《${escText(title)}》提纲好了，先确认再画图</h3>
+    <p class="hint">这一步最便宜：先看它理解得对不对、观点拆得合不合理。可以改、删、加、调整顺序，确认后才开始画图。</p>
+    <div class="outline" id="outline-rows">${blocks.map((b, i) => rowHtml(b, i)).join('')}</div>
+    <div class="row" style="margin-top:10px">
+      <button id="add-outline" class="ghost">+ 新增观点</button>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="confirm-outline">确认，开始画图</button>
+    </div>`;
+
+  const rowsBox = $('#outline-rows');
+  const renumber = () => {
+    [...rowsBox.querySelectorAll('[data-row]')].forEach((row, i) => {
+      row.querySelector('.outline-no').textContent = String(i + 1).padStart(2, '0');
+    });
+  };
+  rowsBox.addEventListener('click', (e) => {
+    const row = e.target.closest('[data-row]');
+    if (!row) return;
+    if (e.target.closest('[data-remove]')) {
+      row.remove();
+      renumber();
+      return;
+    }
+    const move = e.target.closest('[data-move]');
+    if (!move) return;
+    const dir = Number(move.dataset.move);
+    const sibling = dir < 0 ? row.previousElementSibling : row.nextElementSibling;
+    if (sibling) {
+      if (dir < 0) rowsBox.insertBefore(row, sibling);
+      else rowsBox.insertBefore(sibling, row);
+      renumber();
+    }
+  });
+  $('#add-outline').addEventListener('click', () => {
+    rowsBox.insertAdjacentHTML('beforeend', rowHtml({ title: '', claim: '' }, ''));
+    renumber();
+    rowsBox.lastElementChild?.querySelector('[data-field="title"]')?.focus();
+  });
+  renumber();
+
+  $('#confirm-outline').addEventListener('click', async () => {
+    const btn = $('#confirm-outline');
+    const payload = [...rowsBox.querySelectorAll('[data-row]')]
+      .map((row) => ({
+        id: row.dataset.id === '' ? null : Number(row.dataset.id),
+        title: row.querySelector('[data-field="title"]').value.trim(),
+        claim: row.querySelector('[data-field="claim"]').value.trim(),
+      }))
+      .filter((b) => b.title || b.claim);
+    if (payload.length === 0) {
+      alert('至少保留一个观点。');
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = '开始画图…';
+    try {
+      await api(`/api/job/${job.id}/confirm`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ blocks: payload }),
+      });
+      showLog(['已确认，开始画图…']);
+      showRunning({ id: job.id, title, stage: '准备画图' }, 'job', title);
+      await pollJob(job.id, title);
+    } catch (err) {
+      alert(err.message);
+      btn.disabled = false;
+      btn.textContent = '确认，开始画图';
+    }
+  });
+}
+
+function showError(job, title) {
+  const box = $('#result');
+  box.hidden = false;
+  const cancelled = job.stage === '已取消' || /取消/.test(job.error || '');
+  box.innerHTML = `<h3>${cancelled ? '已取消' : '生成中断了'}</h3>
+    <p class="hint">${escText(job.error || '未知错误')}</p>
+    <p class="hint">已经完成的部分都存下来了（理解、讲稿、画好的图）。点「从断点继续」只会补没做完的，不会重新消耗前面的 token。</p>
+    <div class="row"><button class="primary" id="resume-job">从断点继续</button></div>`;
+  const btn = $('#resume-job');
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    btn.textContent = '继续中…';
+    try {
+      await api(`/api/job/${job.id}/resume`, { method: 'POST' });
+      await pollJob(job.id, title);
+    } catch (err) {
+      alert(err.message);
+      btn.disabled = false;
+      btn.textContent = '从断点继续';
+    }
+  });
+}
+
+$('#generate').addEventListener('click', async () => {
+  const btn = $('#generate');
+  const title = $('#title').value.trim() || '未命名长文';
+  const text = $('#text').value.trim();
+  if (text.length < 50) {
+    alert('正文太短，至少 50 字。');
+    return;
+  }
+  if (text.length > 60000 && !(await uiConfirm('正文超过 6 万字，本次只会使用前 6 万字。继续？'))) return;
+  btn.disabled = true;
+  btn.textContent = '生成中…';
+  $('#result').hidden = true;
+  showLog(['准备中…']);
+  try {
+    await saveConfig().catch(() => {});
+    const res = await api('/api/generate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'text', title, text, style: $('#figure-style')?.value || 'standard' }),
+    });
+    if (res.done) {
+      window.open(res.url, '_blank');
+    } else {
+      if (res.truncated) showLog(['正文超过 6 万字，只使用前 6 万字。']);
+      showRunning({ id: res.jobId, title, stage: '准备' }, 'job', title);
+      await pollJob(res.jobId, title);
+    }
+  } catch (err) {
+    showLog([`失败：${err.message}`]);
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '开始生成';
+  }
+});
+
+$('#start-topic').addEventListener('click', async () => {
+  const topic = $('#topic').value.trim();
+  if (topic.length < 2) {
+    alert('先写一个完整的主题，例如「React Fiber 的原理」。');
+    return;
+  }
+  const btn = $('#start-topic');
+  btn.disabled = true;
+  btn.textContent = '调研中…';
+  $('#result').hidden = true;
+  showLog(['准备知识简报…']);
+  try {
+    await saveConfig().catch(() => {});
+    const res = await api('/api/topic', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        topic,
+        angle: $('#topic-angle').value.trim(),
+        audience: $('#topic-audience').value,
+        sectionCount: Number($('#topic-sections').value) || 8,
+        theme: $('#topic-theme')?.value || 'terracotta',
+        sourceText: $('#topic-source').value.trim(),
+        style: $('#figure-style')?.value || 'standard',
+      }),
+    });
+    showRunning({ id: res.jobId, title: topic, stage: '调研主题' }, 'job', topic);
+    await pollJob(res.jobId, topic);
+  } catch (err) {
+    showLog([`失败：${err.message}`]);
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '先做知识简报';
+  }
+});
+
+async function latestJob() {
+  const data = await api('/api/state').catch(() => null);
+  if (!data) return null;
+  return (data.jobs || []).find((j) => j.status === 'done' && j.urls) || null;
+}
+
+const FIGURE_TYPES = [
+  ['', '自动（换两种）'],
+  ['concept-map', '概念地图'],
+  ['mind-map', '思维导图'],
+  ['causal-chain', '因果链'],
+  ['flow', '流程'],
+  ['compare', '对比'],
+  ['timeline', '时间线'],
+  ['quantity', '数量图'],
+  ['architecture', '架构图'],
+  ['sequence', '时序图'],
+  ['state-machine', '状态机'],
+  ['tree', '树 / 层级'],
+  ['matrix', '四象限'],
+  ['pyramid', '金字塔'],
+  ['funnel', '漏斗'],
+  ['scene', '场景插图'],
+  ['infographic', '信息图'],
+];
+
+function typeOptions(current) {
+  return FIGURE_TYPES.map(
+    ([v, label]) => `<option value="${v}"${v === current ? ' selected' : ''}>${label}</option>`,
+  ).join('');
+}
+
+const FIGURE_VARIANTS = {
+  'concept-map': [['', '默认构图'], ['radial', '环形'], ['hub', '中心辐射']],
+  'causal-chain': [['', '默认构图'], ['grid', '换行网格'], ['linear', '单行直线']],
+  flow: [['', '默认构图'], ['vertical', '纵向步骤'], ['pipeline', '横向流水线']],
+  compare: [['', '默认构图'], ['columns', '左右两栏'], ['scale', '天平对照']],
+  timeline: [['', '默认构图'], ['horizontal', '横向时间轴'], ['vertical', '纵向里程碑']],
+  quantity: [['', '默认构图'], ['bars', '柱状图'], ['line', '折线趋势']],
+  architecture: [['', '默认分栏'], ['columns', '按模块分栏'], ['layers', '按层分栏']],
+  sequence: [['', '纵向时序'], ['vertical', '纵向时序']],
+  'state-machine': [['', '网格'], ['grid', '网格'], ['cycle', '环形']],
+  tree: [['', '树状'], ['tree', '树状']],
+  'mind-map': [['', '默认构图'], ['tree', '树状'], ['radial', '放射']],
+  infographic: [['', '默认构图'], ['row', '横向'], ['column', '纵向']],
+};
+
+function variantOptions(type, current) {
+  const list = FIGURE_VARIANTS[type] || [['', '默认构图']];
+  return list
+    .map(([v, label]) => `<option value="${v}"${v === (current || '') ? ' selected' : ''}>${label}</option>`)
+    .join('');
+}
+
+function editField(label, name, value, textarea) {
+  return `<div class="text-field"><label>${label}</label>${
+    textarea ? `<textarea data-f="${name}">${escText(value)}</textarea>` : `<input data-f="${name}" value="${escText(value)}" />`
+  }</div>`;
+}
+
+function setPreview(url) {
+  const frame = $('#preview-frame');
+  if (!frame || !url) return;
+  frame.src = `${url}?v=${Date.now()}`;
+  const link = $('#preview-open');
+  if (link) link.href = url;
+}
+
+async function fillEditTargets(currentId) {
+  const st = await api('/api/state').catch(() => null);
+  if (!st) return;
+  const opts = [];
+  for (const b of st.library || []) {
+    if (!b.chapterJobs || b.chapterJobs.length === 0) continue;
+    opts.push(`<optgroup label="《${escText(b.title)}》">`);
+    for (const c of b.chapterJobs) {
+      if (!c.id) continue;
+      opts.push(`<option value="${c.id}" data-book="${b.id}"${c.id === currentId ? ' selected' : ''}>${escText(c.title)}</option>`);
+    }
+    opts.push('</optgroup>');
+  }
+  const single = (st.jobs || []).filter((j) => j.status === 'done' && !j.bookId);
+  if (single.length > 0) {
+    opts.push('<optgroup label="单篇任务">');
+    for (const j of single) {
+      opts.push(`<option value="${j.id}"${j.id === currentId ? ' selected' : ''}>${escText(j.title || '未命名')}</option>`);
+    }
+    opts.push('</optgroup>');
+  }
+  $('#edit-target').innerHTML = opts.join('');
+}
+
+function figureReviewKey(jobId) {
+  return `figreview:${jobId}`;
+}
+
+function loadFigureReview(jobId) {
+  try {
+    return JSON.parse(localStorage.getItem(figureReviewKey(jobId)) || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function saveFigureReview(jobId, data) {
+  try {
+    localStorage.setItem(figureReviewKey(jobId), JSON.stringify(data));
+  } catch {
+    /* ignore */
+  }
+}
+
+function renderFigureOverview(jobId, content, figs) {
+  const box = $('#fig-overview');
+  if (!box) return;
+  const review = loadFigureReview(jobId);
+  const unpassedOnly = Boolean(state.overviewUnpassed);
+  state.overviewContent = content;
+  state.overviewFigs = figs;
+  const total = content.blocks.length;
+  const passed = content.blocks.filter((_, i) => review[i]).length;
+  const typeCounts = {};
+  for (const fig of figs?.figures || []) {
+    if (fig?.type) typeCounts[fig.type] = (typeCounts[fig.type] || 0) + 1;
+  }
+  const typeSummary = Object.entries(typeCounts)
+    .sort((a, b) => b[1] - a[1])
+    .map(([type, count]) => `${type} ${count}`)
+    .join(' · ');
+  const cards = content.blocks
+    .map((block, i) => {
+      if (unpassedOnly && review[i]) return '';
+      const fig = figs?.figures?.[i];
+      const locked = Boolean(fig?.locked);
+      const passed = Boolean(review[i]);
+      return `<div class="fig-ov-card${locked ? ' locked' : ''}${passed ? ' passed' : ''}" data-ov-card="${i}">
+        <div class="fig-ov-thumb">${fig?.svg || '<span class="hint">这一节没有图</span>'}</div>
+        <div class="fig-ov-head">
+          <b>${String(i + 1).padStart(2, '0')} · ${fig?.type || '无图'}${fig?.variant ? ` · ${fig.variant}` : ''}</b>
+          ${locked ? '<span class="tag done">锁定</span>' : ''}
+          ${passed ? '<span class="tag done">通过</span>' : ''}
+        </div>
+        <p class="fig-ov-claim">${escText(block.claim || '')}</p>
+        <div class="fig-ov-actions">
+          <button class="mini" data-ov-goto="${i}">定位</button>
+          ${fig?.hasFigure ? `<button class="mini" data-ov-alt="${i}">换一张</button>` : ''}
+          <button class="mini" data-ov-lock="${i}" data-locked="${locked ? 1 : 0}">${locked ? '解锁' : '锁定'}</button>
+          <button class="mini" data-ov-pass="${i}">${passed ? '取消通过' : '通过'}</button>
+        </div>
+      </div>`;
+    })
+    .join('');
+
+  box.innerHTML = cards || '<p class="hint">没有符合条件的图。</p>';
+  const countEl = $('#ov-count');
+  if (countEl) countEl.textContent = `${typeSummary}${typeSummary ? ' · ' : ''}${passed}/${total} 已通过`;
+  const check = $('#ov-unpassed');
+  if (check) check.checked = unpassedOnly;
+
+  const scrollToBlock = (i) => {
+    const el = document.querySelector(`.edit-block[data-i="${i}"]`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  box.querySelectorAll('[data-ov-goto]').forEach((btn) =>
+    btn.addEventListener('click', () => scrollToBlock(Number(btn.dataset.ovGoto))),
+  );
+  box.querySelectorAll('[data-ov-alt]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const i = Number(btn.dataset.ovAlt);
+      scrollToBlock(i);
+      document.querySelector(`[data-alt="${i}"]`)?.click();
+    }),
+  );
+  box.querySelectorAll('[data-ov-lock]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      const i = Number(btn.dataset.ovLock);
+      const locked = btn.dataset.locked !== '1';
+      btn.disabled = true;
+      try {
+        await api(`/api/job/${jobId}/figures/${i}/lock`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ locked }),
+        });
+        if (figs?.figures?.[i]) figs.figures[i].locked = locked;
+        renderFigureOverview(jobId, content, figs);
+      } catch (err) {
+        alert(err.message);
+        btn.disabled = false;
+      }
+    }),
+  );
+  box.querySelectorAll('[data-ov-pass]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const i = Number(btn.dataset.ovPass);
+      const next = { ...loadFigureReview(jobId) };
+      if (next[i]) delete next[i];
+      else next[i] = true;
+      saveFigureReview(jobId, next);
+      renderFigureOverview(jobId, content, figs);
+    }),
+  );
+}
+
+async function loadEditor(jobId) {
+  const box = $('#edit-blocks');
+  box.innerHTML = '<p class="hint">加载中…</p>';
+  const job = jobId ? await api(`/api/job/${jobId}`).catch(() => null) : await latestJob();
+  if (!job) {
+    box.innerHTML = '<p class="hint">还没有生成过长文。</p>';
+    return;
+  }
+  const [content, figs] = await Promise.all([
+    api(`/api/job/${job.id}/content`).catch(() => null),
+    api(`/api/job/${job.id}/figures`).catch(() => null),
+  ]);
+  if (!content) {
+    box.innerHTML = '<p class="hint">加载失败。</p>';
+    return;
+  }
+  state.editingJob = job.id;
+  state.editingUrl = job.urls?.study || job.url;
+  state.dirty = false;
+  $('#save-all').textContent = '保存并重排';
+  await fillEditTargets(job.id);
+  const sel = $('#edit-target');
+  state.editingBook = sel?.selectedOptions?.[0]?.dataset?.book || null;
+  $('#edit-book-title').value = content.title || job.title || '';
+
+  box.innerHTML = content.blocks
+    .map((b, i) => {
+      const f = figs?.figures?.[i];
+      return `<div class="edit-block${f?.locked ? ' is-locked' : ''}" data-i="${i}">
+        <h3>观点 ${String(i + 1).padStart(2, '0')}${f?.type ? ` · ${f.type}` : ''}${f?.variant ? ` · ${f.variant}` : ''}${f?.locked ? ' · 已锁定' : ''}</h3>
+        <div class="edit-body">
+          <div class="edit-text">
+            ${editField('标题', 'title', b.title || '')}
+            ${editField('主张', 'claim', b.claim || '')}
+            ${editField('正文', 'prose', (b.prose || []).join('\n'), true)}
+            ${editField('定义', 'definition', b.definition || '', true)}
+            ${editField('例子', 'examples', (b.examples || []).join('\n'), true)}
+            ${editField('想一想', 'think', b.think || b.question || '')}
+            ${editField('记住', 'recap', b.recap || '')}
+            ${editField('IP 台词', 'voice', b.voice || '')}
+          </div>
+          <div class="edit-fig">
+            <div class="thumb">${f?.svg || '<span class="hint">这一节没有图</span>'}</div>
+            <select data-type="${i}">${typeOptions(f?.type || '')}</select>
+            <select data-variant="${i}">${variantOptions(f?.type || '', f?.variant || '')}</select>
+            <input class="ui-input fig-note" data-note="${i}" placeholder="想怎么改？（可空）" aria-label="图的修改意见" />
+            <div class="row"><button data-alt="${i}">换一张</button></div>
+            <div class="alts" id="alts-${i}"></div>
+          </div>
+        </div>
+      </div>`;
+    })
+    .join('');
+
+  box.querySelectorAll('[data-alt]').forEach((btn) =>
+    btn.addEventListener('click', () => openAlternatives(job.id, btn)),
+  );
+
+  box.querySelectorAll('[data-type]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const i = sel.dataset.type;
+      const variantSel = box.querySelector(`[data-variant="${i}"]`);
+      if (variantSel) variantSel.innerHTML = variantOptions(sel.value, '');
+    });
+  });
+
+  renderFigureOverview(job.id, content, figs);
+
+  if (state.editingBook) {
+    const book = await api(`/api/book/${state.editingBook}`).catch(() => null);
+    const strip = $('#dup-strip');
+    state.duplicates = book?.duplicates || [];
+    if (book && book.duplicates?.length) {
+      strip.hidden = false;
+      strip.innerHTML = `<b>跨篇重复</b>${book.duplicates
+        .map(
+          (d, i) => `<p>《${escText(d.a)}》 ↔ 《${escText(d.b)}》：${escText(d.text)}
+            <button data-goto="${escText(d.a)}">看 A</button><button data-goto="${escText(d.b)}">看 B</button>
+            <button data-merge-index="${i}">合并</button></p>`,
+        )
+        .join('')}`;
+      strip.querySelectorAll('[data-goto]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const ch = (book.chapters || []).find((c) => c.title === btn.dataset.goto && c.jobId);
+          if (ch) loadEditor(ch.jobId);
+        });
+      });
+      strip.querySelectorAll('[data-merge-index]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const d = state.duplicates[Number(btn.dataset.mergeIndex)];
+          if (!d) return;
+          if (!(await uiConfirm(`从《${d.b}》删除重复观点「${d.text}」，保留《${d.a}》的版本？`))) return;
+          btn.disabled = true;
+          btn.textContent = '合并中…';
+          try {
+            await api(`/api/book/${state.editingBook}/dedupe`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(d),
+            });
+            const current = state.editingJob;
+            await loadEditor(current);
+            const fresh = await api(`/api/book/${state.editingBook}`).catch(() => null);
+            if (fresh?.url) setPreview(fresh.url);
+            $('#save-msg').textContent = '已合并重复观点，合集已重排。';
+          } catch (err) {
+            alert(err.message);
+            btn.disabled = false;
+            btn.textContent = '合并';
+          }
+        });
+      });
+    } else {
+      strip.hidden = true;
+    }
+  } else {
+    $('#dup-strip').hidden = true;
+  }
+
+  setPreview(job.urls?.study || job.url);
+}
+
+async function openAlternatives(jobId, btn) {
+  const index = btn.dataset.alt;
+  const card = btn.closest('.edit-block');
+  const note = card.querySelector(`[data-note="${index}"]`)?.value.trim() || '';
+  const type = card.querySelector(`[data-type="${index}"]`).value;
+  const variant = card.querySelector(`[data-variant="${index}"]`)?.value || '';
+  const alts = card.querySelector(`#alts-${index}`);
+  btn.disabled = true;
+  btn.textContent = '生成中…';
+  alts.innerHTML = '<p class="hint">正在生成两个候选…</p>';
+  try {
+    const res = await api(`/api/job/${jobId}/figures/${index}/alternatives`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ note, type, variant }),
+    });
+    if (!res.alternatives.length) {
+      alts.innerHTML = '<p class="hint">这次没生成出合格候选，换个图型再试。</p>';
+      return;
+    }
+    alts.innerHTML = res.alternatives
+      .map(
+        (a, k) => `<div class="alt">
+          <div class="hint">候选 ${k + 1} · ${a.type}</div>
+          <div>${a.svg}</div>
+          <button class="primary" data-pick="${index}:${k}">用这张</button>
+        </div>`,
+      )
+      .join('');
+    alts.querySelectorAll('[data-pick]').forEach((pick) =>
+      pick.addEventListener('click', async () => {
+        const [idx, k] = pick.dataset.pick.split(':');
+        pick.disabled = true;
+        pick.textContent = '应用中…';
+        await api(`/api/job/${jobId}/figures/${idx}/select`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ figure: res.alternatives[Number(k)].figure }),
+        });
+        card.querySelector('.thumb').innerHTML = res.alternatives[Number(k)].svg;
+        setPreview(state.editingUrl);
+        alts.innerHTML = '<p class="hint">已替换，预览已更新。</p>';
+        pick.textContent = '已更新';
+      }),
+    );
+  } catch (err) {
+    alts.innerHTML = `<p class="hint">${escText(err.message)}</p>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '换一张';
+  }
+}
+
+function markEditorDirty() {
+  state.dirty = true;
+  const btn = $('#save-all');
+  if (btn && !btn.disabled) btn.textContent = '保存并重排 *';
+  const msg = $('#save-msg');
+  if (msg && !msg.textContent.startsWith('保存中')) msg.textContent = '有未保存修改';
+}
+
+async function saveEditor() {
+  const id = state.editingJob;
+  if (!id) return;
+  const btn = $('#save-all');
+  btn.disabled = true;
+  btn.textContent = '保存中…';
+  state.dirty = false;
+  const blocks = [...document.querySelectorAll('.edit-block')].map((card) => {
+    const out = {};
+    card.querySelectorAll('[data-f]').forEach((el) => { out[el.dataset.f] = el.value; });
+    return out;
+  });
+  try {
+    const res = await api(`/api/job/${id}/content`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: $('#edit-book-title').value, blocks }),
+    });
+    state.editingUrl = res.url;
+    if (state.editingBook) {
+      const book = await api(`/api/book/${state.editingBook}/reassemble`, { method: 'POST' }).catch(() => null);
+      if (book) {
+        state.editingUrl = book.url;
+        setPreview(book.url);
+        const dup = book.duplicates?.length || 0;
+        $('#save-msg').textContent = dup
+          ? `已保存，合集已重排。发现 ${dup} 处跨篇重复。`
+          : '已保存，合集已重排。';
+      } else {
+        setPreview(res.url);
+        $('#save-msg').textContent = '已保存，预览已更新（合集重排失败）。';
+      }
+    } else {
+      setPreview(res.url);
+      $('#save-msg').textContent = '已保存，预览已更新。';
+    }
+    renderShelf();
+  } catch (err) {
+    state.dirty = true;
+    $('#save-msg').textContent = `保存失败：${err.message}`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = state.dirty ? '保存并重排 *' : '保存并重排';
+  }
+}
+
+function revealResult() {
+  const box = $('#result');
+  if (box) setTimeout(() => box.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
+}
+
+function escText(s) {
+  return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function renderShelf() {
+  const data = await api('/api/state').catch(() => null);
+  if (!data) return;
+
+  const bookById = new Map((data.library || []).map((b) => [b.id, b]));
+  const jobItems = data.jobs.flatMap((j) => {
+    const parentBook = j.bookId ? bookById.get(j.bookId) : null;
+    if (j.status === 'done' && j.urls) {
+      return [
+        {
+          title: j.title || '未命名',
+          url: j.output === 'trajectory' ? j.urls.story : (j.urls.doc || j.urls.study),
+          tag: j.output === 'trajectory' ? '轨迹' : parentBook ? '篇章' : '长文',
+          trajectory: j.output === 'trajectory',
+          group: parentBook ? `《${parentBook.title}》` : '',
+          parentBookId: parentBook?.id || '',
+          bookOrder: parentBook?.chapterJobs?.findIndex((c) => c.id === j.id) ?? 999,
+          pages: `${j.sections || j.pages?.study || 0} ${j.output === 'trajectory' ? '站' : '节'}`,
+          id: j.id,
+          qiniuUrl: j.qiniuUrl || '',
+        },
+      ];
+    }
+    if (j.status === 'draft') {
+      return { title: j.title || '未命名', tag: '待确认', draft: true, id: j.id };
+    }
+    if (j.status === 'brief') {
+      return { title: j.title || '未命名', tag: '资料', brief: true, id: j.id };
+    }
+    if (j.status === 'error') {
+      return { title: j.title || '未命名', tag: '中断', error: true, id: j.id };
+    }
+    if (j.status === 'running') {
+      const progress = j.progress?.total ? ` · ${j.progress.done || 0}/${j.progress.total} 张图` : '';
+      return {
+        title: j.title || '未命名',
+        tag: '进行中',
+        running: true,
+        stage: `${j.stage || '生成中'}${progress}`,
+        id: j.id,
+      };
+    }
+    return [];
+  });
+
+  jobItems.sort((a, b) => {
+    if (a.parentBookId && a.parentBookId === b.parentBookId) return a.bookOrder - b.bookOrder;
+    return 0;
+  });
+
+  const shownUrls = new Set(jobItems.map((i) => i.url).filter(Boolean));
+  for (const b of data.library || []) {
+    for (const c of b.chapterJobs || []) {
+      if (!c.id) continue;
+      shownUrls.add(`/out/generated-${c.id}-study.html`);
+      shownUrls.add(`/out/generated-${c.id}-commute.html`);
+    }
+  }
+  const fileItems = (data.files || [])
+    .filter((f) => !shownUrls.has(f.url))
+    .map((f) => ({
+      title: `${f.title} · ${f.kind === 'study' ? '网页长文' : '旧版通勤'}`,
+      url: f.url,
+      tag: '文件',
+      pages: '',
+    }));
+
+  const items = [
+    ...(data.library || []).map((b) => ({
+      title: `《${b.title}》`,
+      url: b.url || '',
+      id: b.id,
+      book: true,
+      bookStatus: b.status,
+      tag: '合集',
+      pages:
+        b.status === 'done'
+          ? `${b.chapters} 篇${b.sections ? ` · ${b.sections} 节` : ''}${b.stats ? ` · ${b.stats.calls} 次 · ${Math.round(((b.stats.input || 0) + (b.stats.output || 0)) / 1000)}k tokens` : ''}`
+          : `${b.current || 0}/${b.chapters}${b.stage ? ` · ${b.stage}` : ''}`,
+    })),
+    ...data.books.map((b) => ({
+      title: b.name,
+      url: `/out/${b.file}`,
+      tag: '示例',
+      pages: '',
+    })),
+    ...jobItems,
+    ...fileItems,
+  ];
+
+  const esc = (s) =>
+    String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const query = String(state.shelfQuery || '').trim().toLowerCase();
+  const filtered = query
+    ? items.filter((it) =>
+        `${it.title || ''} ${it.group || ''} ${it.pages || ''}`.toLowerCase().includes(query),
+      )
+    : items;
+
+  if (filtered.length === 0) {
+    $('#shelf').innerHTML = `<li><span class="hint">${
+      items.length === 0 ? '还没有生成过内容。去「生成」页上传文本，或打开一篇示例长文。' : '没有匹配的长文。'
+    }</span></li>`;
+    return;
+  }
+
+  $('#shelf').innerHTML = filtered
+    .map((it) =>
+      it.running
+        ? `<li>
+            <span class="name">${escText(it.title)}</span>
+            <span class="meta">${escText(it.stage || '')}</span>
+            <span class="tag done">进行中</span>
+            <button class="mini" data-running="${it.id}">查看进度</button>
+          </li>`
+        : it.draft
+        ? `<li>
+            <span class="name">${escText(it.title)}</span>
+            <span class="tag">待确认</span>
+            <button class="mini" data-draft="${it.id}">继续提纲</button>
+          </li>`
+        : it.brief
+        ? `<li>
+            <span class="name">${escText(it.title)}</span>
+            <span class="tag">资料</span>
+            <button class="mini" data-brief="${it.id}">查看简报</button>
+          </li>`
+        : it.error
+        ? `<li>
+            <span class="name">${esc(it.title)}</span>
+            <span class="tag error">中断</span>
+            <button class="mini" data-resume="${it.id}">继续</button>
+          </li>`
+        : `<li>
+            <span class="name">${escText(it.title)}${it.group ? `<span class="meta"> · ${escText(it.group)}</span>` : ''}</span>
+            <span class="meta">${it.pages}</span>
+            <span class="tag done">${it.tag}</span>
+            ${it.url ? `<a class="open-work" href="${it.url}" target="_blank">打开</a>` : ''}
+            ${it.qiniuUrl ? `<a class="open-work" href="${it.qiniuUrl}" target="_blank" rel="noopener">七牛链接</a>` : ''}
+            ${
+              it.id
+                ? `<details class="row-more"><summary>更多</summary><div class="row-more__panel">
+                    ${
+                      it.book && it.bookStatus === 'running'
+                        ? `<button class="mini" data-watch-book="${it.id}">查看进度</button>`
+                        : it.book && it.bookStatus !== 'done'
+                        ? `<button class="mini" data-resume-book="${it.id}">继续</button>`
+                        : ''
+                    }
+                    ${it.book ? `<button class="mini" data-export-md="${it.id}">Markdown</button>` : ''}
+                    ${it.book ? `<button class="mini" data-publish-folio="${it.id}">发布</button>` : ''}
+                    ${!it.book && !it.trajectory ? `<button class="mini" data-figjob="${it.id}">编辑</button>` : ''}
+                    ${!it.book && !it.trajectory ? `<button class="mini" data-regen-job="${it.id}" data-scope="figures">重画</button>` : ''}
+                    ${!it.book && !it.trajectory ? `<button class="mini" data-regen-job="${it.id}" data-scope="all">重来</button>` : ''}
+                    ${!it.book && !it.trajectory ? `<button class="mini" data-export-md-job="${it.id}">Markdown</button>` : ''}
+                    ${it.trajectory ? `<button class="mini" data-publish-qiniu="${it.id}">发布到七牛</button>` : ''}
+                    ${it.trajectory ? `<button class="mini" data-verify="${it.id}">核查</button>` : ''}
+                    ${it.trajectory ? `<button class="mini" data-edit-traj="${it.id}">编辑</button>` : ''}
+                    ${it.trajectory ? `<button class="mini" data-export-traj="${it.id}">网页包</button>` : ''}
+                    ${it.trajectory ? `<button class="mini" data-export-xhs="${it.id}">小红书 18 张</button>` : ''}
+                  </div></details>`
+                : ''
+            }
+          </li>`,
+    )
+    .join('');
+
+  $('#shelf')
+    .querySelectorAll('[data-draft]')
+    .forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const job = await api(`/api/job/${btn.dataset.draft}`).catch(() => null);
+        if (!job) return;
+        switchTab('make');
+        showOutline(job, job.title || '未命名');
+      }),
+    );
+
+  $('#shelf')
+    .querySelectorAll('[data-brief]')
+    .forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const job = await api(`/api/job/${btn.dataset.brief}`).catch(() => null);
+        if (!job) return;
+        switchTab('make');
+        showTopicBrief(job);
+      }),
+    );
+
+  $('#shelf')
+    .querySelectorAll('[data-figjob]')
+    .forEach((btn) =>
+      btn.addEventListener('click', () => {
+        switchTab('edit');
+        loadEditor(btn.dataset.figjob);
+      }),
+    );
+
+  $('#shelf')
+    .querySelectorAll('[data-running]')
+    .forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const job = await api(`/api/job/${btn.dataset.running}`).catch(() => null);
+        if (!job) return;
+        switchTab('make');
+        showRunning(job, 'job', job.title);
+        await pollJob(job.id, job.title).catch((err) => alert(err.message));
+      }),
+    );
+
+  $('#shelf')
+    .querySelectorAll('[data-watch-book]')
+    .forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const book = await api(`/api/book/${btn.dataset.watchBook}`).catch(() => null);
+        if (!book) return;
+        switchTab('make');
+        showRunning(
+          { id: book.id, title: book.title, current: book.current, chapters: book.total, stage: book.stage },
+          'book',
+          book.title,
+        );
+        await pollBook(book.id, book.title).catch((err) => alert(err.message));
+      }),
+    );
+
+  $('#shelf')
+    .querySelectorAll('[data-regen-job]')
+    .forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const scope = btn.dataset.scope;
+        if (!(await uiConfirm(scope === 'all' ? '重新生成会重新理解原文并重写讲稿，会消耗较多 token。继续？' : '重新配图会重新调用模型生成插图。继续？'))) return;
+        const label = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '处理中…';
+        try {
+          await api(`/api/job/${btn.dataset.regenJob}/regenerate`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ scope }),
+          });
+          switchTab('make');
+          await pollJob(btn.dataset.regenJob, '');
+        } catch (err) {
+          alert(err.message);
+          btn.disabled = false;
+          btn.textContent = label;
+        }
+      }),
+    );
+
+  $('#shelf')
+    .querySelectorAll('[data-resume-book]')
+    .forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        btn.textContent = '继续中…';
+        try {
+          await api(`/api/book/${btn.dataset.resumeBook}/resume`, { method: 'POST' });
+          switchTab('make');
+          await pollBook(btn.dataset.resumeBook);
+        } catch (err) {
+          alert(err.message);
+          btn.disabled = false;
+          btn.textContent = '继续';
+        }
+      }),
+    );
+
+  $('#shelf')
+    .querySelectorAll('[data-export-folio]')
+    .forEach((btn) =>
+      btn.addEventListener('click', () =>
+        downloadFolioLayout(btn, { bookId: btn.dataset.exportFolio }, `book-${btn.dataset.exportFolio}-folio-layout.zip`),
+      ),
+    );
+
+  $('#shelf')
+    .querySelectorAll('[data-publish-folio-layout]')
+    .forEach((btn) =>
+      btn.addEventListener('click', () => publishToFolio(btn, btn.dataset.publishFolioLayout, true)),
+    );
+
+  $('#shelf')
+    .querySelectorAll('[data-publish-folio]')
+    .forEach((btn) =>
+      btn.addEventListener('click', () => publishToFolio(btn, btn.dataset.publishFolio)),
+    );
+
+  $('#shelf')
+    .querySelectorAll('[data-export-md]')
+    .forEach((btn) =>
+      btn.addEventListener('click', () =>
+        downloadMarkdown(btn, { bookId: btn.dataset.exportMd }, `book-${btn.dataset.exportMd}-markdown.zip`),
+      ),
+    );
+
+  $('#shelf')
+    .querySelectorAll('[data-export-md-job]')
+    .forEach((btn) =>
+      btn.addEventListener('click', () =>
+        downloadMarkdown(btn, { jobId: btn.dataset.exportMdJob }, `chapter-${btn.dataset.exportMdJob}-markdown.zip`),
+      ),
+    );
+
+  $('#shelf')
+    .querySelectorAll('[data-resume]')
+    .forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        btn.textContent = '继续中…';
+        try {
+          await api(`/api/job/${btn.dataset.resume}/resume`, { method: 'POST' });
+          switchTab('make');
+          await pollJob(btn.dataset.resume, '');
+        } catch (err) {
+          alert(err.message);
+          btn.disabled = false;
+          btn.textContent = '继续';
+        }
+      }),
+    );
+}
+
+$('#save-all').addEventListener('click', saveEditor);
+
+$('#shelf-search')?.addEventListener('input', (e) => {
+  state.shelfQuery = e.target.value;
+  clearTimeout(state.shelfTimer);
+  state.shelfTimer = setTimeout(() => renderShelf(), 180);
+});
+
+$('#figure-style')?.addEventListener('change', (e) => {
+  state.config = { ...(state.config || {}), figureStyle: e.target.value };
+  saveConfig().catch(() => {});
+});
+
+$('#edit-blocks').addEventListener('input', markEditorDirty);
+$('#edit-book-title').addEventListener('input', markEditorDirty);
+
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    if (state.editingJob && !$('#save-all').disabled) $('#save-all').click();
+  }
+});
+
+window.addEventListener('beforeunload', (e) => {
+  if (state.dirty) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
+const SNAPSHOT_REASONS = {
+  'regen-figures': '重配本篇',
+  'regen-all': '重新生成',
+  'select-figure': '换图',
+  dedupe: '合并重复观点',
+};
+
+async function loadSnapshots() {
+  const jobId = state.editingJob;
+  if (!jobId) return;
+  const panel = $('#snapshot-panel');
+  panel.hidden = false;
+  panel.innerHTML = '<p class="hint">加载中…</p>';
+  try {
+    const data = await api(`/api/job/${jobId}/snapshots`);
+    if (!data.items.length) {
+      panel.innerHTML = '<p class="hint">还没有可恢复的快照。</p>';
+      return;
+    }
+    panel.innerHTML = `<b>历史快照（最近 10 份）</b>${data.items
+      .map((item) => {
+        const when = item.at ? new Date(item.at).toLocaleString('zh-CN', { hour12: false }) : '';
+        return `<div class="snapshot-row">
+          <span>${escText(SNAPSHOT_REASONS[item.reason] || item.reason || '操作')}</span>
+          <span class="meta">${when}</span>
+          <button class="mini" data-restore-snapshot="${item.file}">恢复</button>
+        </div>`;
+      })
+      .join('')}`;
+    panel.querySelectorAll('[data-restore-snapshot]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        if (!(await uiConfirm('恢复到这个快照？当前内容会被覆盖。'))) return;
+        btn.disabled = true;
+        btn.textContent = '恢复中…';
+        try {
+          const res = await api(`/api/job/${jobId}/undo`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ file: btn.dataset.restoreSnapshot }),
+          });
+          const current = state.editingJob;
+          await loadEditor(current);
+          if (res.bookUrl) setPreview(res.bookUrl);
+          panel.hidden = true;
+          $('#save-msg').textContent = '已恢复到所选快照。';
+        } catch (err) {
+          alert(err.message);
+          btn.disabled = false;
+          btn.textContent = '恢复';
+        }
+      }),
+    );
+  } catch (err) {
+    panel.innerHTML = `<p class="hint">读取快照失败：${escText(err.message)}</p>`;
+  }
+}
+
+$('#export-chapter-md').addEventListener('click', () => {
+  if (!state.editingJob) return;
+  downloadMarkdown($('#export-chapter-md'), { jobId: state.editingJob }, `chapter-${state.editingJob}-markdown.zip`);
+});
+
+$('#history-snapshots').addEventListener('click', () => {
+  const panel = $('#snapshot-panel');
+  if (!panel.hidden) {
+    panel.hidden = true;
+    return;
+  }
+  loadSnapshots();
+});
+
+$('#toggle-overview').addEventListener('click', () => {
+  const box = $('#fig-overview');
+  const bar = $('#ov-toolbar');
+  const nextHidden = !box.hidden;
+  box.hidden = nextHidden;
+  bar.hidden = nextHidden;
+  $('#toggle-overview').textContent = nextHidden ? '图稿总览' : '收起总览';
+});
+
+$('#ov-all-pass').addEventListener('click', () => {
+  if (!state.editingJob || !state.overviewContent) return;
+  const next = {};
+  state.overviewContent.blocks.forEach((_, i) => {
+    next[i] = true;
+  });
+  saveFigureReview(state.editingJob, next);
+  renderFigureOverview(state.editingJob, state.overviewContent, state.overviewFigs);
+});
+
+$('#ov-unpassed').addEventListener('change', (e) => {
+  state.overviewUnpassed = e.target.checked;
+  if (state.editingJob && state.overviewContent) {
+    renderFigureOverview(state.editingJob, state.overviewContent, state.overviewFigs);
+  }
+});
+
+$('#undo-last').addEventListener('click', async () => {
+  if (!state.editingJob) return;
+  if (!(await uiConfirm('撤销上一次重画 / 换图 / 合并？'))) return;
+  const btn = $('#undo-last');
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '撤销中…';
+  try {
+    const res = await api(`/api/job/${state.editingJob}/undo`, { method: 'POST' });
+    const current = state.editingJob;
+    await loadEditor(current);
+    if (res.bookUrl) setPreview(res.bookUrl);
+    $('#save-msg').textContent = `已撤销：${res.reason || '上一次操作'}`;
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+});
+
+$('#regen-chapter').addEventListener('click', async () => {
+  if (!state.editingJob) return;
+  if (!(await uiConfirm('重新生成这一篇的所有图？讲稿和正文保留，会消耗模型调用。'))) return;
+  const btn = $('#regen-chapter');
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '重新配图中…';
+  $('#save-msg').textContent = '正在重画，可能需要几分钟…';
+  try {
+    await api(`/api/job/${state.editingJob}/regenerate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ scope: 'figures' }),
+    });
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const job = await api(`/api/job/${state.editingJob}`);
+      if (job.status === 'done') break;
+      if (job.status === 'error') throw new Error(job.error || '重画失败');
+    }
+    let bookUrl = null;
+    if (state.editingBook) {
+      const b = await api(`/api/book/${state.editingBook}/reassemble`, { method: 'POST' }).catch(() => null);
+      bookUrl = b?.url || null;
+    }
+    const current = state.editingJob;
+    await loadEditor(current);
+    if (bookUrl) setPreview(bookUrl);
+    $('#save-msg').textContent = '本篇图已重画，合集已重排。';
+  } catch (err) {
+    $('#save-msg').textContent = `重画失败：${err.message}`;
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+});
+
+$('#edit-target').addEventListener('change', async (e) => {
+  if (state.dirty && !(await uiConfirm('当前篇有未保存修改，切换会丢失。继续？'))) {
+    e.target.value = state.editingJob;
+    return;
+  }
+  const opt = e.target.selectedOptions[0];
+  state.editingBook = opt?.dataset?.book || null;
+  loadEditor(e.target.value);
+});
+
+$('#shelf').addEventListener('click', (e) => {
+  const trajBtn = e.target.closest('[data-export-traj]');
+  if (trajBtn) return downloadTrajectoryZip(trajBtn.dataset.exportTraj);
+  const xhsBtn = e.target.closest('[data-export-xhs]');
+  if (xhsBtn) downloadXhsZip(xhsBtn.dataset.exportXhs, xhsBtn);
+});
+
+bindTrajectoryEditor();
+bindVerifyPanel();
+setMode('trajectory');
+
+loadState().catch((err) => {
+  document.body.innerHTML = '';
+  const pre = document.createElement('pre');
+  pre.style.padding = '20px';
+  pre.textContent = `加载失败：${err.message}`;
+  document.body.append(pre);
+});
+
+const hash = location.hash.slice(1);
+if (['make', 'setup', 'shelf', 'edit'].includes(hash)) switchTab(hash);

@@ -1,0 +1,11 @@
+node_modules/
+pipeline-out/
+.superpowers/
+.data/
+.DS_Store
+out/preview.html
+out/preview-*.png
+out/p*.png
+.alma-snapshots
+out/
+*.pdf
