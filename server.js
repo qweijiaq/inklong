@@ -42,7 +42,7 @@ const bookStore = new Map();
 const runningBooks = new Set();
 const runningJobs = new Set();
 const MAX_CHAPTER_CHARS = 60000;
-const DOC_VERSION = 2;
+const DOC_VERSION = 4; // v3: 输出页不再写死 data-theme，跟随系统深浅色
 // 改动 src/pipeline/prompts.js 时手动 +1，避免旧缓存把新提示词顶掉。
 const PROMPT_VERSION = 'p3';
 const MAX_SECTIONS = 20;

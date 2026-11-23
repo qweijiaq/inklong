@@ -12,7 +12,8 @@ function figureBlock(fig) {
     const caption = fig.caption
       ? `<figcaption><span>图 ${esc(fig.no || '')}</span>${esc(fig.caption)}</figcaption>`
       : '';
-    return `<figure class="doc-figure">${title}<div class="doc-figure-frame">${out.svg}</div>${caption}</figure>`;
+    const label = fig.title || fig.caption || '插图';
+    return `<figure class="doc-figure" aria-label="${esc(label)}">${title}<div class="doc-figure-frame">${out.svg}</div>${caption}</figure>`;
   } catch {
     return '';
   }
