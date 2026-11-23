@@ -4,7 +4,6 @@ import { readFile, writeFile, stat, mkdir, readdir, rename, copyFile, rm, open }
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { execFile } from 'node:child_process';
 import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 
@@ -44,6 +43,11 @@ const runningBooks = new Set();
 const runningJobs = new Set();
 const MAX_CHAPTER_CHARS = 60000;
 const DOC_VERSION = 2;
+// 改动 src/pipeline/prompts.js 时手动 +1，避免旧缓存把新提示词顶掉。
+const PROMPT_VERSION = 'p3';
+const MAX_SECTIONS = 20;
+const MAX_STOPS = 30;
+const MAX_RUNNING_JOBS = 2;
 const PORT = Number(process.env.PORT || 8789);
 
 const MIME = {
@@ -87,6 +91,14 @@ async function readJSON(req, limit = 2 * 1024 * 1024) {
   }
   if (chunks.length === 0) return {};
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+function tooManyRunning(res) {
+  if (runningJobs.size < MAX_RUNNING_JOBS) return false;
+  send(res, 429, {
+    error: `已经有 ${runningJobs.size} 个任务在跑，等其中一篇结束再开新的，免得一起撞上模型限流`,
+  });
+  return true;
 }
 
 function safeJoin(base, target) {
@@ -147,7 +159,7 @@ function hashKey(...parts) {
 }
 
 function cacheScope(cfg) {
-  return `${cfg.provider || ''}|${cfg.baseUrl || ''}|${cfg.model || ''}|render-v3`;
+  return `${cfg.provider || ''}|${cfg.baseUrl || ''}|${cfg.model || ''}|render-v3|${PROMPT_VERSION}`;
 }
 
 async function cached(key, producer, valid = () => true) {
@@ -167,6 +179,7 @@ async function cached(key, producer, valid = () => true) {
 }
 
 async function saveJob(job) {
+  if (job.deleted) return; // 已删除的任务不能再被后台收尾写回来
   await mkdir(jobsDir, { recursive: true });
   const file = path.join(jobsDir, `${job.id}.json`);
   const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
@@ -246,12 +259,18 @@ async function ensureAssets() {
   await copyFile(path.join(root, 'src', 'trajectory.css'), path.join(outDir, 'trajectory.css')).catch(() => {});
   await copyFile(path.join(root, 'src', 'print.css'), path.join(outDir, 'print.css')).catch(() => {});
   await copyFile(path.join(root, 'src', 'fonts', 'LXGWWenKai-subset.woff2'), path.join(outDir, 'LXGWWenKai-subset.woff2')).catch(() => {});
+}
+
+/** 18MB 完整 TTF 只有 OG 图要用，按需拷进 out/，不再每次启动都复制。 */
+async function ttfFontPath() {
   const fontOut = path.join(outDir, 'LXGWWenKai-Regular.ttf');
   try {
     await stat(fontOut);
   } catch {
+    await mkdir(outDir, { recursive: true });
     await copyFile(path.join(root, 'src', 'fonts', 'LXGWWenKai-Regular.ttf'), fontOut).catch(() => {});
   }
+  return fontOut;
 }
 
 async function snapshotJob(job, reason = 'edit') {
@@ -563,25 +582,56 @@ function decodeEntities(value) {
     .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
 }
 
-async function fetchUrlText(rawUrl) {
+function isPrivateHost(hostname) {
+  const host = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host) return true;
+  if (host === 'localhost' || host === '::' || host === '::1' || host === '0.0.0.0') return true;
+  if (/\.local$|\.internal$|^metadata\./.test(host)) return true;
+  const v4 = host.startsWith('::ffff:') ? host.slice(7) : host;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v4)) {
+    const [a, b] = v4.split('.').map(Number);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
+}
+
+/** 抓网页：手动跟随跳转，每一跳都重新校验，避免 302 跳进内网。 */
+async function safeFetch(rawUrl, maxHops = 4) {
   let target;
   try {
     target = new URL(String(rawUrl || '').trim());
   } catch {
     throw new Error('链接格式不对');
   }
-  if (!['http:', 'https:'].includes(target.protocol)) throw new Error('只支持 http/https 链接');
-  if (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.0\.0\.0|\[::1\])/i.test(target.hostname)) {
-    throw new Error('不抓取本机或内网地址');
+  for (let hop = 0; hop < maxHops; hop += 1) {
+    if (!['http:', 'https:'].includes(target.protocol)) throw new Error('只支持 http/https 链接');
+    if (isPrivateHost(target.hostname)) throw new Error('不抓取本机或内网地址');
+    const res = await fetch(target, {
+      redirect: 'manual',
+      headers: {
+        'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36',
+        'accept-language': 'zh-CN,zh;q=0.9,en;q=0.7',
+        accept: 'text/html,application/xhtml+xml',
+      },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) throw new Error(`抓取失败：HTTP ${res.status}`);
+      target = new URL(location, target);
+      continue;
+    }
+    return { res, target };
   }
-  const res = await fetch(target, {
-    headers: {
-      'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36',
-      'accept-language': 'zh-CN,zh;q=0.9,en;q=0.7',
-      accept: 'text/html,application/xhtml+xml',
-    },
-    signal: AbortSignal.timeout(20000),
-  });
+  throw new Error('链接跳转次数太多');
+}
+
+async function fetchUrlText(rawUrl) {
+  const { res, target } = await safeFetch(rawUrl);
   if (!res.ok) throw new Error(`抓取失败：HTTP ${res.status}`);
   const type = String(res.headers.get('content-type') || '');
   if (!/html|xml|text/i.test(type)) throw new Error('这个链接不是网页正文');
@@ -730,7 +780,7 @@ async function runTopicOutline(job, { note = '', sectionCount = 0 } = {}) {
     job.error = null;
     job.stage = '规划视觉提纲';
     job.stats = job.stats || { calls: 0, input: 0, output: 0 };
-    pushJobLog(job, `开始规划 ${job.sectionCount} 节视觉提纲`);
+    pushJobLog(job, `开始规划 ${Number(sectionCount) || job.sectionCount || 8} 节视觉提纲`);
     await saveJob(job);
     const cfg = await resolveModelConfig({ sessionId: `ses_${job.id}` });
     if (!cfg.apiKey && cfg.provider !== 'ollama') throw new Error('还没有填 API key');
@@ -837,7 +887,7 @@ async function runTopicTrajectory(job, { sectionCount = 0 } = {}) {
     if (!check.ok) pushJobLog(job, `自检发现 ${check.issues.length} 处待核实`);
     const ogName = `trajectory-${job.id}-og.png`;
     const ogOk = await renderTrajectoryOg(trajectory, path.join(outDir, ogName), {
-      fontPath: path.join(outDir, 'LXGWWenKai-Regular.ttf'),
+      fontPath: await ttfFontPath(),
     });
     if (ogOk) trajectory.ogImage = `/out/${ogName}`;
     const url = `/out/trajectory-${job.id}.html`;
@@ -986,6 +1036,8 @@ async function runJob(job) {
       pending.push(i);
     }
 
+    // 三路并发同时画图，avoid 必须共享，否则彼此看不见对方刚选的图型。
+    const usedTypes = new Set((job.figures || []).filter(Boolean).map((f) => f.type));
     const planOne = async (i) => {
       const block = job.script.blocks[i];
       const key = hashKey('f', cacheScope(cfg), job.style || 'standard', block.visual || '', block.claim || '', job.revFigure || 0);
@@ -1039,7 +1091,7 @@ async function runJob(job) {
             }
             const r = await hydrate(await planFigure(model, block, issues, hint, {
               style: job.style,
-              avoid: (job.figures || []).filter(Boolean).map((f) => f.type),
+              avoid: [...usedTypes],
             }));
             if (!r.figure) {
               issues = [r.error || '没有返回可识别的图型或缺少必要字段'];
@@ -1065,6 +1117,7 @@ async function runJob(job) {
 
       if (result.figure) {
         job.figures[i] = result.figure;
+        usedTypes.add(result.figure.type);
         job.progress = {
           done: (job.progress?.done || 0) + 1,
           total: job.script.blocks.length,
@@ -1116,9 +1169,23 @@ async function runJob(job) {
     for (const w of warnings) push(`提示：${w}`);
 
     const url = `/out/generated-${job.id}-study.html`;
+    // 分享卡：1200×630，失败不影响正文
+    let ogImage = '';
+    try {
+      const png = await rasterizeSvg(coverSvg({ title, subtitle: doc.dek || '' }), 1200, 630, {
+        fontPath: await ttfFontPath(),
+        scale: 1,
+      });
+      if (png) {
+        await writeFile(path.join(outDir, `og-${job.id}.png`), png);
+        ogImage = `/out/og-${job.id}.png`;
+      }
+    } catch {
+      /* 没 Chrome 或字体缺失时跳过 */
+    }
     await writeFile(
       path.join(outDir, `generated-${job.id}-study.html`),
-      renderWebDoc(doc, { title, description: doc.dek }),
+      renderWebDoc(doc, { title, description: doc.dek, ogImage }),
       'utf8',
     );
 
@@ -1250,7 +1317,7 @@ const server = http.createServer(async (req, res) => {
         uptime: Math.round((Date.now() - startedAt) / 1000),
         jobs: jobs.size,
         books: bookStore.size,
-        version: '0.4',
+        version: '0.5',
       });
     }
 
@@ -1362,6 +1429,7 @@ const server = http.createServer(async (req, res) => {
         log: [],
         created: Date.now(),
       };
+      if (tooManyRunning(res)) return;
       bookStore.set(id, book);
       await saveBook(book);
       runBook(book);
@@ -1461,9 +1529,24 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/ingest' && req.method === 'POST') {
-      const body = await readJSON(req, 60 * 1024 * 1024);
-      const buffer = Buffer.from(String(body.data || ''), 'base64');
-      const name = String(body.name || '');
+      const rawType = String(req.headers['content-type'] || '');
+      let buffer;
+      let name;
+      if (rawType.includes('application/octet-stream')) {
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 60 * 1024 * 1024) return send(res, 413, { error: '文件超过 60MB' });
+          chunks.push(chunk);
+        }
+        buffer = Buffer.concat(chunks);
+        name = decodeURIComponent(String(req.headers['x-file-name'] || ''));
+      } else {
+        const body = await readJSON(req, 80 * 1024 * 1024);
+        buffer = Buffer.from(String(body.data || ''), 'base64');
+        name = String(body.name || '');
+      }
       if (buffer.length < 100) return send(res, 400, { error: '文件是空的' });
       let text = '';
       try {
@@ -1515,7 +1598,7 @@ const server = http.createServer(async (req, res) => {
               chapters,
               baseUrl: cfg.folioBaseUrl,
               token: cfg.folioToken,
-              fontPath: path.join(outDir, 'LXGWWenKai-Regular.ttf'),
+              fontPath: await ttfFontPath(),
               mode,
             });
         return send(res, 200, result);
@@ -1599,7 +1682,7 @@ const server = http.createServer(async (req, res) => {
       if (chapters.length === 0) return send(res, 400, { error: '没有可导出的篇章' });
 
       try {
-        const fontPath = path.join(outDir, 'LXGWWenKai-Regular.ttf');
+        const fontPath = await ttfFontPath();
         const summary =
           book.summary ||
           chapters[0]?.job?.understanding?.argument?.claim ||
@@ -1741,7 +1824,7 @@ const server = http.createServer(async (req, res) => {
       if (topic.length < 2) return send(res, 400, { error: '主题太短，至少写一个完整名词' });
       const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
       const style = ['standard', 'rich', 'minimal'].includes(body.style) ? body.style : 'standard';
-      const sectionCount = Math.max(6, Math.min(20, Number(body.sectionCount) || 8));
+      const sectionCount = Math.max(6, Math.min(MAX_SECTIONS, Number(body.sectionCount) || 8));
       const job = {
         id,
         mode: 'topic',
@@ -1762,6 +1845,7 @@ const server = http.createServer(async (req, res) => {
         created: Date.now(),
         log: [],
       };
+      if (tooManyRunning(res)) return;
       jobs.set(id, job);
       await saveJob(job);
       runTopicResearch(job);
@@ -1775,7 +1859,7 @@ const server = http.createServer(async (req, res) => {
       if (job.mode !== 'topic' || !job.brief) return send(res, 400, { error: '还没有知识简报' });
       if (job.status === 'running' || runningJobs.has(job.id)) return send(res, 409, { error: '这个任务还在跑' });
       const body = await readJSON(req);
-      const sectionCount = Math.max(6, Math.min(20, Number(body.sectionCount) || job.sectionCount || 8));
+      const sectionCount = Math.max(6, Math.min(MAX_SECTIONS, Number(body.sectionCount) || job.sectionCount || 8));
       job.sectionCount = sectionCount;
       job.cancelRequested = false;
       runTopicOutline(job, { note: String(body.note || '').slice(0, 300), sectionCount });
@@ -1790,7 +1874,7 @@ const server = http.createServer(async (req, res) => {
       if (job.status === 'running' || runningJobs.has(job.id)) return send(res, 409, { error: '这个任务还在跑' });
       const body = await readJSON(req);
       const requested = Number(body.sectionCount);
-      const sectionCount = requested === 0 ? 0 : Math.max(6, Math.min(30, requested || job.trajectoryStopCount || 0));
+      const sectionCount = requested === 0 ? 0 : Math.max(6, Math.min(MAX_STOPS, requested || job.trajectoryStopCount || 0));
       const theme = ['terracotta', 'indigo', 'jade', 'crimson'].includes(body.theme)
         ? body.theme
         : job.trajectoryTheme || 'terracotta';
@@ -1813,7 +1897,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJSON(req);
       const clean = (v, n) => String(v ?? '').trim().slice(0, n);
       const old = job.trajectory.stops || [];
-      const next = (Array.isArray(body.stops) ? body.stops : []).slice(0, 20).map((s) => {
+      const next = (Array.isArray(body.stops) ? body.stops : []).slice(0, MAX_STOPS).map((s) => {
         const base = Number.isInteger(s?.key) && old[s.key] ? old[s.key] : { kind: 'station', icon: '', body: [], facts: [] };
         return {
           ...base,
@@ -1864,7 +1948,7 @@ const server = http.createServer(async (req, res) => {
       job.reading = { minutes: Math.max(5, Math.round(chars / 360)) };
       const editOgName = `trajectory-${job.id}-og.png`;
       const editOg = await renderTrajectoryOg(job.trajectory, path.join(outDir, editOgName), {
-        fontPath: path.join(outDir, 'LXGWWenKai-Regular.ttf'),
+        fontPath: await ttfFontPath(),
       });
       if (editOg) job.trajectory.ogImage = `/out/${editOgName}`;
       await writeFile(path.join(outDir, `trajectory-${job.id}.html`), renderTrajectory(job.trajectory, {
@@ -1936,6 +2020,7 @@ const server = http.createServer(async (req, res) => {
         created: Date.now(),
         figures: [],
       };
+      if (tooManyRunning(res)) return;
       jobs.set(id, job);
       await saveJob(job);
       runJob(job);
@@ -2231,7 +2316,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     const jobMatch = url.pathname.match(/^\/api\/job\/([a-z0-9]+)$/);
-    if (jobMatch) {
+    if (jobMatch && req.method === 'GET') {
       const job = jobs.get(jobMatch[1]);
       if (!job) return send(res, 404, { error: '没有这个任务' });
       return send(res, 200, {
@@ -2269,26 +2354,50 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    if (url.pathname === '/api/pdf' && req.method === 'POST') {
-      const body = await readJSON(req);
-      const name = String(body.file || '').replace(/[^a-zA-Z0-9._-]/g, '');
-      if (!name.endsWith('.html')) return send(res, 400, { error: '文件名不对' });
-      const pdfName = name.replace(/\.html$/, '.pdf');
-      await new Promise((resolve, reject) => {
-        execFile(
-          '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-          [
-            '--headless=new',
-            '--disable-gpu',
-            '--no-pdf-header-footer',
-            `--print-to-pdf=${path.join(outDir, pdfName)}`,
-            `http://127.0.0.1:${PORT}/out/${name}`,
-          ],
-          { timeout: 120000 },
-          (err) => (err ? reject(err) : resolve()),
-        );
-      });
-      return send(res, 200, { url: `/out/${pdfName}` });
+    const deleteJobMatch = url.pathname.match(/^\/api\/job\/([a-z0-9]+)$/);
+    if (deleteJobMatch && req.method === 'DELETE') {
+      const id = deleteJobMatch[1];
+      const job = jobs.get(id);
+      if (!job) return send(res, 404, { error: '没有这个任务' });
+      if (runningJobs.has(id) || job.status === 'running') {
+        return send(res, 409, { error: '这个任务还在跑，先取消再删' });
+      }
+      job.deleted = true;
+      jobs.delete(id);
+      await rm(path.join(jobsDir, `${id}.json`), { force: true }).catch(() => {});
+      await rm(path.join(snapshotsDir, id), { recursive: true, force: true }).catch(() => {});
+      for (const name of [
+        `generated-${id}-study.html`,
+        `generated-${id}-commute.html`,
+        `trajectory-${id}.html`,
+        `trajectory-${id}-og.png`,
+      ]) {
+        await rm(path.join(outDir, name), { force: true }).catch(() => {});
+      }
+      for (const book of bookStore.values()) {
+        const chapter = (book.chapters || []).find((c) => c.jobId === id);
+        if (chapter) {
+          chapter.missing = true;
+          await saveBook(book);
+        }
+      }
+      return send(res, 200, { ok: true });
+    }
+
+    const deleteBookMatch = url.pathname.match(/^\/api\/book\/([a-z0-9]+)$/);
+    if (deleteBookMatch && req.method === 'DELETE') {
+      const id = deleteBookMatch[1];
+      const book = bookStore.get(id);
+      if (!book) return send(res, 404, { error: '没有这个合集' });
+      if (runningBooks.has(id) || book.status === 'running') {
+        return send(res, 409, { error: '这个合集还在生成，先取消再删' });
+      }
+      bookStore.delete(id);
+      await rm(path.join(booksDir, `${id}.json`), { force: true }).catch(() => {});
+      for (const name of [`book-${id}.html`, `book-${id}-markdown.zip`, `book-${id}-folio-layout.zip`]) {
+        await rm(path.join(outDir, name), { force: true }).catch(() => {});
+      }
+      return send(res, 200, { ok: true });
     }
 
     if (url.pathname === '/api/cache' && req.method === 'GET') {
@@ -2403,7 +2512,12 @@ const server = http.createServer(async (req, res) => {
 
     send(res, 404, { error: 'not found' });
   } catch (err) {
-    send(res, 500, { error: err.message });
+    console.error(`[${req.method} ${req.url}] ${err.message}`);
+    if (!res.headersSent) {
+      send(res, 500, { error: err.message });
+    } else {
+      res.end();
+    }
   }
 });
 

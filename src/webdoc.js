@@ -92,6 +92,7 @@ export function renderWebDoc(doc, meta = {}) {
   const sectionCount = sections.length;
   const readMinutes = doc.meta?.readMinutes || 5;
   const model = doc.meta?.model || '';
+  const ogImage = meta.ogImage || '';
   const toc = sections
     .map((s) => `<li><a href="#${esc(s.id)}"><span>${esc(s.number || '')}</span>${esc(s.title)}</a></li>`)
     .join('');
@@ -99,7 +100,7 @@ export function renderWebDoc(doc, meta = {}) {
   const sources = renderSources(doc.sources, doc.uncertain);
 
   return `<!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -109,6 +110,7 @@ export function renderWebDoc(doc, meta = {}) {
 <meta property="og:type" content="article">
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
+${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">` : ''}
 <link rel="stylesheet" href="webdoc.css">
 <script>document.documentElement.classList.add('js');</script>
 </head>
@@ -180,12 +182,32 @@ export function renderWebDoc(doc, meta = {}) {
   }
 
   const toggle = document.getElementById('theme-toggle');
-  const saved = localStorage.getItem('doc-theme');
-  if (saved) document.documentElement.dataset.theme = saved;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const isDark = () =>
+    document.documentElement.dataset.theme
+      ? document.documentElement.dataset.theme === 'dark'
+      : window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const paint = () => {
+    if (meta) meta.setAttribute('content', isDark() ? '#1a1a18' : '#f4f3ee');
+    if (toggle) toggle.textContent = isDark() ? '◑' : '◐';
+  };
+  let saved = null;
+  try {
+    saved = localStorage.getItem('doc-theme');
+  } catch {
+    /* file:// 或隐私模式下读不到本地存储，跟着系统走就行 */
+  }
+  if (saved === 'dark' || saved === 'light') document.documentElement.dataset.theme = saved;
+  paint();
   toggle?.addEventListener('click', () => {
-    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    const next = isDark() ? 'light' : 'dark';
     document.documentElement.dataset.theme = next;
-    localStorage.setItem('doc-theme', next);
+    try {
+      localStorage.setItem('doc-theme', next);
+    } catch {
+      /* 存不下就算了，不影响本次阅读 */
+    }
+    paint();
   });
 })();
 </script>

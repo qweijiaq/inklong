@@ -18,6 +18,7 @@
   --accent: #2f4f9e;
   --accent-strong: #223d80;
   --accent-soft: #e1e6f3;
+  --on-accent: #fff;
   --success: #3f6b57;
   --danger: #a64232;
   --highlight: var(--accent-soft);
@@ -111,8 +112,6 @@ main { max-width: 1320px; margin: 0 auto; padding: 26px 20px 60px; }
   padding: 20px 22px;
   box-shadow: var(--shadow-sm);
 }
-
-.card.narrow { max-width: 620px; }
 
 h2 { font-family: var(--hand); font-weight: 500; font-size: 18px; margin: 0 0 12px; letter-spacing: .01em; }
 
@@ -261,29 +260,6 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--paper); }
 .primary.big { width: 100%; margin-top: 8px; padding: 13px; font-size: 14px; }
 
-.seg { display: flex; gap: 8px; margin: 6px 0 4px; }
-.segbtn { flex: 1; font-size: 12px; padding: 8px; }
-.segbtn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
-
-.depth { display: flex; flex-direction: column; gap: 10px; }
-.depthbtn {
-  text-align: left;
-  border-radius: 10px;
-  padding: 12px 14px;
-  line-height: 1.5;
-  display: block;
-  width: 100%;
-  background: var(--surface);
-  border: 1.3px solid var(--line-strong);
-  color: var(--ink);
-}
-.depthbtn b { display: block; font-size: 13px; margin-bottom: 2px; }
-.depthbtn span { font-size: 11px; color: var(--muted); }
-.depthbtn.active { background: var(--accent-soft); border-color: var(--accent); }
-
-.depthbtn.static { cursor: default; }
-.depthbtn.static:hover { transform: none; }
-
 #open-book { margin-top: 14px; }
 
 .hint { font-size: 12px; color: var(--muted); line-height: 1.7; margin: 8px 0 0; }
@@ -346,104 +322,6 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 
 .mini { padding: 5px 11px; font-size: 11px; min-height: 30px; }
 
-/* 逐图校对 */
-.fig-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 16px;
-  margin-top: 14px;
-}
-
-.fig-card {
-  border: 1.3px solid var(--line-strong);
-  border-radius: var(--sketch-sm);
-  background: var(--surface);
-  padding: 12px;
-}
-
-.fig-head {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  font-family: var(--hand);
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.fig-head b {
-  color: var(--accent);
-  font-size: 11px;
-  letter-spacing: 0.1em;
-}
-
-.fig-claim {
-  font-size: 12px;
-  color: var(--muted);
-  margin: 4px 0 8px;
-  line-height: 1.6;
-}
-
-.fig-thumb {
-  border: 1px dashed var(--line);
-  border-radius: 8px;
-  padding: 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.fig-thumb svg { width: 100%; height: auto; }
-
-.fig-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-  flex-wrap: wrap;
-}
-
-.fig-actions select {
-  flex: 0 0 108px;
-  min-height: 36px;
-  font-size: 12px;
-  padding: 4px 6px;
-}
-
-.fig-actions input {
-  flex: 1;
-  min-height: 36px;
-  font-size: 12px;
-  padding: 6px 10px;
-}
-
-.fig-actions button {
-  min-height: 36px;
-  padding: 6px 12px;
-  font-size: 12px;
-}
-
-.fig-alts {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-top: 10px;
-}
-
-.fig-alt {
-  border: 1.2px solid var(--line);
-  border-radius: 10px;
-  padding: 8px;
-  text-align: center;
-}
-
-.fig-alt-tag {
-  font-size: 10px;
-  color: var(--accent);
-  letter-spacing: 0.08em;
-  margin-bottom: 6px;
-}
-
-.fig-alt button { margin-top: 8px; font-size: 11px; min-height: 32px; }
-
 .chapter-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
 .chapter-list button { text-align: left; font-size: 12px; min-height: 40px; }
 .chapter-list button.active { background: var(--accent-soft); }
@@ -467,11 +345,6 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .review b { font-size: 10px; letter-spacing: 0.14em; color: var(--accent); }
 .review p { margin: 4px 0 0; }
 
-.fig-jobs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-.fig-jobs button { font-size: 12px; min-height: 34px; padding: 6px 12px; }
-.fig-jobs button.active { background: var(--accent-soft); border-color: var(--line-strong); }
-.fig-jobs .meta { font-size: 10px; color: var(--muted); margin-left: 6px; }
-
 .draft-banner {
   display: flex;
   align-items: center;
@@ -484,8 +357,6 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
   font-size: 13px;
 }
 .draft-banner button { min-height: 34px; padding: 5px 14px; }
-
-.text-editor { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; }
 .text-block { border: 1.3px solid var(--line-strong); border-radius: var(--sketch-sm); padding: 12px; background: var(--surface); }
 .text-block h3 { margin: 0 0 8px; font-size: 12px; color: var(--accent); letter-spacing: .1em; }
 .text-field { display: grid; grid-template-columns: 74px 1fr; gap: 8px; align-items: start; margin-bottom: 8px; }
@@ -685,7 +556,7 @@ body.modal-open { overflow: hidden; }
 button.primary.danger {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
+  color: var(--on-accent);
 }
 button.primary.danger:hover { filter: brightness(.95); }
 
@@ -880,4 +751,27 @@ button.primary.danger:hover { filter: brightness(.95); }
   .traj-edit-figure textarea { grid-column: 1 / -1; }
   .traj-edit-chapter .row-actions,
   .traj-edit-figure .row-actions { grid-column: 1 / -1; justify-content: flex-end; }
+}
+
+/* 工作台跟系统深浅色；输出页的深色变量在 src/webdoc.css，两边值保持一致 */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #1a1a18;
+    --paper-deep: #161614;
+    --surface: #21211e;
+    --surface-2: #292824;
+    --surface-3: #35332e;
+    --ink: #ebe8de;
+    --ink-soft: #b5b1a5;
+    --ink-faint: #979287;
+    --line: #3a3832;
+    --line-strong: #514d44;
+    --accent: #8fa8e0;
+    --accent-strong: #a9bdec;
+    --accent-soft: #252d40;
+    --success: #8fb3a1;
+    --danger: #e08173;
+    --on-accent: #16161a;
+  }
 }

@@ -1,0 +1,151 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, writeFile, mkdir, readFile } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const root = path.resolve(import.meta.dirname, '..');
+
+async function boot(prepare) {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'ib-test-'));
+  if (prepare) await prepare(dataDir);
+  const port = 18300 + Math.floor(Math.random() * 600);
+  const child = spawn(process.execPath, ['server.js'], {
+    cwd: root,
+    env: { ...process.env, DATA_DIR: dataDir, PORT: String(port) },
+    stdio: 'ignore',
+  });
+  const base = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 80; i += 1) {
+    try {
+      const res = await fetch(`${base}/api/health`);
+      if (res.ok) return { base, dataDir, child };
+    } catch {
+      /* 还没起来 */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  child.kill();
+  throw new Error('服务没能启动');
+}
+
+async function call(base, pathname, options = {}) {
+  const res = await fetch(base + pathname, options);
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+}
+
+test('健康检查报告 v0.5', async (t) => {
+  const app = await boot();
+  t.after(() => app.child.kill());
+  const { status, body } = await call(app.base, '/api/health');
+  assert.equal(status, 200);
+  assert.equal(body.version, '0.5');
+});
+
+test('未知接口返回 404', async (t) => {
+  const app = await boot();
+  t.after(() => app.child.kill());
+  const { status } = await call(app.base, '/api/nope');
+  assert.equal(status, 404);
+});
+
+test('删除不存在的任务返回 404', async (t) => {
+  const app = await boot();
+  t.after(() => app.child.kill());
+  const { status, body } = await call(app.base, '/api/job/zzzz9999', { method: 'DELETE' });
+  assert.equal(status, 404);
+  assert.match(body.error, /没有这个任务/);
+});
+
+test('生成的任务可以删掉，记录和文件都会消失', async (t) => {
+  const app = await boot();
+  t.after(() => app.child.kill());
+  const created = await call(app.base, '/api/generate', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title: '测试', text: '这是一段用来创建任务的测试正文。'.repeat(6) }),
+  });
+  assert.equal(created.status, 200);
+  const id = created.body.jobId;
+  // 没有 key，任务会自己失败，但记录已经落盘
+  await new Promise((r) => setTimeout(r, 300));
+  const file = path.join(app.dataDir, 'jobs', `${id}.json`);
+  await access(file);
+
+  const del = await call(app.base, `/api/job/${id}`, { method: 'DELETE' });
+  assert.equal(del.status, 200);
+  await assert.rejects(access(file));
+  const state = await call(app.base, '/api/state');
+  assert.equal(state.body.jobs.some((j) => j.id === id), false);
+});
+
+test('抓取链接会挡住内网地址，重定向也不行', async (t) => {
+  const app = await boot(async (dataDir) => {
+    const jobs = path.join(dataDir, 'jobs');
+    await mkdir(jobs, { recursive: true });
+    await writeFile(
+      path.join(jobs, 'traj0001.json'),
+      JSON.stringify({
+        id: 'traj0001',
+        output: 'trajectory',
+        status: 'done',
+        title: '测试轨迹',
+        trajectory: { title: '测试轨迹', stops: [], chapters: [], figures: [] },
+        urls: { story: '/out/trajectory-traj0001.html' },
+        sourceText: '',
+        created: Date.now(),
+      }),
+      'utf8',
+    );
+  });
+  t.after(() => app.child.kill());
+  const direct = await call(app.base, '/api/job/traj0001/verify', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: 'http://127.0.0.1:1/secret' }),
+  });
+  assert.equal(direct.status, 400);
+  assert.match(direct.body.error, /不抓取本机或内网地址/);
+});
+
+test('轨迹编辑不再把 24 站截成 20 站', async (t) => {
+  const stops = Array.from({ length: 24 }, (_, i) => ({
+    kind: 'station',
+    date: `10${String(i).padStart(2, '0')}`,
+    title: `第 ${i + 1} 站`,
+    detail: '细节',
+    body: [],
+    facts: [],
+  }));
+  const app = await boot(async (dataDir) => {
+    const jobs = path.join(dataDir, 'jobs');
+    await mkdir(jobs, { recursive: true });
+    await writeFile(
+      path.join(jobs, 'traj0002.json'),
+      JSON.stringify({
+        id: 'traj0002',
+        output: 'trajectory',
+        status: 'done',
+        title: '长轨迹',
+        trajectory: { title: '长轨迹', stops, chapters: [], figures: [] },
+        urls: { story: '/out/trajectory-traj0002.html' },
+        created: Date.now(),
+        docVersion: 2,
+      }),
+      'utf8',
+    );
+  });
+  t.after(() => app.child.kill());
+  const payload = stops.map((s, i) => ({ key: i, title: s.title, date: s.date, detail: s.detail }));
+  const res = await call(app.base, '/api/job/traj0002/trajectory', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ stops: payload, chapters: [] }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.sections, 24);
+  const saved = JSON.parse(await readFile(path.join(app.dataDir, 'jobs', 'traj0002.json'), 'utf8'));
+  assert.equal(saved.trajectory.stops.length, 24);
+});

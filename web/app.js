@@ -209,6 +209,7 @@ function showModal({ title, message, kicker = '提示', okText = '确定', cance
   const kickerEl = $('#ui-modal-kicker');
   const ok = root.querySelector('[data-modal-ok]');
   const cancel = root.querySelector('[data-modal-cancel]');
+  const returnFocus = document.activeElement;
 
   titleEl.textContent = title || '';
   body.textContent = message || '';
@@ -229,6 +230,7 @@ function showModal({ title, message, kicker = '提示', okText = '确定', cance
       window.setTimeout(() => { if (!root.classList.contains('is-open')) root.hidden = true; }, 160);
       modalClose = null;
       resolve(value);
+      if (returnFocus && returnFocus.focus) window.setTimeout(() => returnFocus.focus(), 0);
     };
     const onKey = (e) => {
       if (e.key === 'Escape') {
@@ -237,6 +239,14 @@ function showModal({ title, message, kicker = '提示', okText = '确定', cance
       } else if (e.key === 'Enter' && document.activeElement !== cancel) {
         e.preventDefault();
         finish(true);
+      } else if (e.key === 'Tab') {
+        // 简单焦点陷阱：只在弹窗内的两个按钮之间循环
+        const focusables = [ok, cancel].filter((el) => el && !el.hidden);
+        if (focusables.length === 0) return;
+        e.preventDefault();
+        const idx = focusables.indexOf(document.activeElement);
+        const next = focusables[(idx + (e.shiftKey ? focusables.length - 1 : 1)) % focusables.length];
+        next.focus();
       }
     };
     modalClose = finish;
@@ -533,14 +543,18 @@ function providerById(id) {
   return state.providers.find((p) => p.id === id) || state.providers[0];
 }
 
-function switchTab(name) {
+function switchTab(name, { push = true } = {}) {
   $$('.tab').forEach((t) => {
     const active = t.dataset.tab === name;
     t.classList.toggle('active', active);
     t.setAttribute('aria-selected', String(active));
   });
   $$('.panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${name}`));
-  if (location.hash !== `#${name}`) history.replaceState(null, '', `#${name}`);
+  if (location.hash !== `#${name}`) {
+    const url = `#${name}`;
+    if (push) history.pushState({ tab: name }, '', url);
+    else history.replaceState({ tab: name }, '', url);
+  }
   if (name === 'shelf') renderShelf();
   if (name === 'edit') loadEditor();
 }
@@ -965,7 +979,7 @@ $('#restore-file').addEventListener('change', async (e) => {
 
 $('#make-book').addEventListener('click', async () => {
   const picks = [...document.querySelectorAll('[data-check]:checked')].map((x) => Number(x.dataset.check));
-  if (picks.length === 0) return alert('至少选一篇');
+  if (picks.length === 0) return uiToast('至少选一篇', 'error');
   if (!(await uiConfirm(`生成 ${picks.length} 篇会逐篇调用模型，可能消耗较多 token。继续？`))) return;
   const chapters = picks.map((i) => state.ingest[i]).map((c) => ({ title: c.title, text: c.text, truncated: Boolean(c.truncated) }));
   const btn = $('#make-book');
@@ -992,7 +1006,7 @@ $('#make-book').addEventListener('click', async () => {
   }
 });
 
-async function pollBook(bookId, title = '') {
+async function pollBookInner(bookId, title = '') {
   const box = $('#book-msg');
   let failures = 0;
   for (;;) {
@@ -1039,20 +1053,46 @@ $('#open-book').addEventListener('click', async () => {
     });
     window.open(res.url, '_blank');
   } catch (err) {
-    alert(err.message);
+    uiToast(err.message, 'error');
   }
 });
 
-$('#file-btn').addEventListener('click', () => $('#file').click());
+$('#file-btn').addEventListener('click', () => {
+  // 上传中再点一次就是取消
+  if (currentUpload) {
+    currentUpload.abort();
+    return;
+  }
+  $('#file').click();
+});
 
-function fileToBase64(file) {
-  return file.arrayBuffer().then((buf) => {
-    const bytes = new Uint8Array(buf);
-    let bin = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) {
-      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    }
-    return btoa(bin);
+let currentUpload = null;
+
+function uploadIngest(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    currentUpload = xhr;
+    xhr.open('POST', '/api/ingest');
+    xhr.setRequestHeader('content-type', 'application/octet-stream');
+    xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) onProgress(ev.loaded / ev.total);
+    };
+    xhr.onload = () => {
+      let data = {};
+      try {
+        data = JSON.parse(xhr.responseText || '{}');
+      } catch {
+        data = {};
+      }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(data);
+      reject(new Error(data.error || `请求失败 ${xhr.status}`));
+    };
+    xhr.onerror = () => reject(new Error('上传失败，检查网络'));
+    xhr.onabort = () => reject(new Error('已取消'));
+    xhr.send(file);
+  }).finally(() => {
+    currentUpload = null;
   });
 }
 
@@ -1068,14 +1108,15 @@ $('#file').addEventListener('change', async (e) => {
     return;
   }
 
-  $('#file-name').textContent = `${file.name} · 解析中…`;
+  const btn = $('#file-btn');
+  const btnLabel = btn.textContent;
+  btn.textContent = '取消上传';
+  $('#file-name').textContent = `${file.name} · 上传 0%`;
   try {
-    const data = await fileToBase64(file);
-    const res = await api('/api/ingest', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: file.name, data }),
+    const res = await uploadIngest(file, (ratio) => {
+      $('#file-name').textContent = `${file.name} · 上传 ${Math.round(ratio * 100)}%`;
     });
+    $('#file-name').textContent = `${file.name} · 解析中…`;
     $('#file-name').textContent = `${file.name} · 共 ${res.chapters.length} 篇`;
     state.ingest = res.chapters;
     $('#chapter-list').innerHTML = res.chapters
@@ -1097,7 +1138,9 @@ $('#file').addEventListener('change', async (e) => {
       }),
     );
   } catch (err) {
-    $('#file-name').textContent = `解析失败：${err.message}`;
+    $('#file-name').textContent = err.message === '已取消' ? '已取消上传' : `解析失败：${err.message}`;
+  } finally {
+    btn.textContent = btnLabel;
   }
 });
 
@@ -1135,7 +1178,7 @@ async function downloadMarkdown(btn, payload, filename) {
       btn.textContent = label;
     }, 1500);
   } catch (err) {
-    alert(err.message);
+    uiToast(err.message, 'error');
     btn.disabled = false;
     btn.textContent = label;
   }
@@ -1168,7 +1211,7 @@ async function downloadFolioLayout(btn, payload, filename) {
       btn.textContent = label;
     }, 1500);
   } catch (err) {
-    alert(err.message);
+    uiToast(err.message, 'error');
     btn.disabled = false;
     btn.textContent = label;
   }
@@ -1197,7 +1240,7 @@ async function publishToFolio(btn, bookId, layout = false) {
     if (/Folio|token|地址/i.test(err.message)) {
       if (await uiConfirm(`${err.message}\n\n现在去设置吗？`)) switchTab('setup');
     } else {
-      alert(err.message);
+      uiToast(err.message, 'error');
     }
   }
 }
@@ -1273,7 +1316,7 @@ function showBookResult(book, partial = false) {
       );
       await pollBook(book.id, book.title);
     } catch (err) {
-      alert(err.message);
+      uiToast(err.message, 'error');
       btn.disabled = false;
       btn.textContent = '继续生成失败部分';
     }
@@ -1302,7 +1345,7 @@ function showBookResult(book, partial = false) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ bookId: b.dataset.exportBook }),
       });
-      if (!res.ok) return alert('导出失败');
+      if (!res.ok) return uiToast('导出失败', 'error');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1477,7 +1520,7 @@ function showResult(job, title) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id: b.dataset.export }),
       });
-      if (!res.ok) return alert('导出失败');
+      if (!res.ok) return uiToast('导出失败', 'error');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1502,13 +1545,29 @@ function showResult(job, title) {
         });
         await pollJob(job.id, title);
       } catch (err) {
-        alert(err.message);
+        uiToast(err.message, 'error');
       } finally {
         b.disabled = false;
         b.textContent = label;
       }
     }),
   );
+}
+
+const polling = new Set();
+
+function pollJob(id, title) {
+  const key = `job:${id}`;
+  if (polling.has(key)) return Promise.resolve();
+  polling.add(key);
+  return pollJobInner(id, title).finally(() => polling.delete(key));
+}
+
+function pollBook(bookId, title = '') {
+  const key = `book:${bookId}`;
+  if (polling.has(key)) return Promise.resolve();
+  polling.add(key);
+  return pollBookInner(bookId, title).finally(() => polling.delete(key));
 }
 
 function showRunning(target, kind, title) {
@@ -1524,6 +1583,14 @@ function showRunning(target, kind, title) {
     <p class="hint">可以离开这个标签页，作品里会保留进度。</p>
     <div class="row"><button id="cancel-run">取消</button></div>`;
   revealResult();
+  // 刷新页面后重新进来时，进度面板必须自己续上轮询，否则一直停在旧阶段。
+  setTimeout(() => {
+    if (kind === 'book') {
+      if (!polling.has(`book:${target.id}`)) pollBook(target.id, target.title || title).catch(() => {});
+    } else if (!polling.has(`job:${target.id}`)) {
+      pollJob(target.id, target.title || title).catch(() => {});
+    }
+  }, 0);
   $('#cancel-run').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
@@ -1534,12 +1601,12 @@ function showRunning(target, kind, title) {
     } catch (err) {
       btn.disabled = false;
       btn.textContent = '取消';
-      alert(err.message);
+      uiToast(err.message, 'error');
     }
   });
 }
 
-async function pollJob(id, title) {
+async function pollJobInner(id, title) {
   let failures = 0;
   for (;;) {
     let job = null;
@@ -1689,7 +1756,7 @@ function showTopicBrief(job) {
       showRunning({ id: job.id, title: job.title, stage: '规划视觉提纲' }, 'job', job.title);
       await pollJob(job.id, job.title);
     } catch (err) {
-      alert(err.message);
+      uiToast(err.message, 'error');
       btn.disabled = false;
       btn.textContent = '写成长文';
     }
@@ -1713,7 +1780,7 @@ function showTopicBrief(job) {
       showRunning({ id: job.id, title: job.title, stage: '规划长图轨迹' }, 'job', job.title);
       await pollJob(job.id, job.title);
     } catch (err) {
-      alert(err.message);
+      uiToast(err.message, 'error');
       btn.disabled = false;
       btn.textContent = '生成一条线';
     }
@@ -1785,7 +1852,7 @@ function showOutline(job, title) {
       }))
       .filter((b) => b.title || b.claim);
     if (payload.length === 0) {
-      alert('至少保留一个观点。');
+      uiToast('至少保留一个观点。', 'error');
       return;
     }
     btn.disabled = true;
@@ -1800,7 +1867,7 @@ function showOutline(job, title) {
       showRunning({ id: job.id, title, stage: '准备画图' }, 'job', title);
       await pollJob(job.id, title);
     } catch (err) {
-      alert(err.message);
+      uiToast(err.message, 'error');
       btn.disabled = false;
       btn.textContent = '确认，开始画图';
     }
@@ -1823,7 +1890,7 @@ function showError(job, title) {
       await api(`/api/job/${job.id}/resume`, { method: 'POST' });
       await pollJob(job.id, title);
     } catch (err) {
-      alert(err.message);
+      uiToast(err.message, 'error');
       btn.disabled = false;
       btn.textContent = '从断点继续';
     }
@@ -1835,7 +1902,7 @@ $('#generate').addEventListener('click', async () => {
   const title = $('#title').value.trim() || '未命名长文';
   const text = $('#text').value.trim();
   if (text.length < 50) {
-    alert('正文太短，至少 50 字。');
+    uiToast('正文太短，至少 50 字。', 'error');
     return;
   }
   if (text.length > 60000 && !(await uiConfirm('正文超过 6 万字，本次只会使用前 6 万字。继续？'))) return;
@@ -1859,7 +1926,7 @@ $('#generate').addEventListener('click', async () => {
     }
   } catch (err) {
     showLog([`失败：${err.message}`]);
-    alert(err.message);
+    uiToast(err.message, 'error');
   } finally {
     btn.disabled = false;
     btn.textContent = '开始生成';
@@ -1869,7 +1936,7 @@ $('#generate').addEventListener('click', async () => {
 $('#start-topic').addEventListener('click', async () => {
   const topic = $('#topic').value.trim();
   if (topic.length < 2) {
-    alert('先写一个完整的主题，例如「React Fiber 的原理」。');
+    uiToast('先写一个完整的主题，例如「React Fiber 的原理」。', 'error');
     return;
   }
   const btn = $('#start-topic');
@@ -1896,7 +1963,7 @@ $('#start-topic').addEventListener('click', async () => {
     await pollJob(res.jobId, topic);
   } catch (err) {
     showLog([`失败：${err.message}`]);
-    alert(err.message);
+    uiToast(err.message, 'error');
   } finally {
     btn.disabled = false;
     btn.textContent = '先做知识简报';
@@ -2091,7 +2158,7 @@ function renderFigureOverview(jobId, content, figs) {
         if (figs?.figures?.[i]) figs.figures[i].locked = locked;
         renderFigureOverview(jobId, content, figs);
       } catch (err) {
-        alert(err.message);
+        uiToast(err.message, 'error');
         btn.disabled = false;
       }
     }),
@@ -2214,7 +2281,7 @@ async function loadEditor(jobId) {
             if (fresh?.url) setPreview(fresh.url);
             $('#save-msg').textContent = '已合并重复观点，合集已重排。';
           } catch (err) {
-            alert(err.message);
+            uiToast(err.message, 'error');
             btn.disabled = false;
             btn.textContent = '合并';
           }
@@ -2436,9 +2503,6 @@ async function renderShelf() {
     ...fileItems,
   ];
 
-  const esc = (s) =>
-    String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
   const query = String(state.shelfQuery || '').trim().toLowerCase();
   const filtered = query
     ? items.filter((it) =>
@@ -2476,7 +2540,7 @@ async function renderShelf() {
           </li>`
         : it.error
         ? `<li>
-            <span class="name">${esc(it.title)}</span>
+            <span class="name">${escText(it.title)}</span>
             <span class="tag error">中断</span>
             <button class="mini" data-resume="${it.id}">继续</button>
           </li>`
@@ -2507,6 +2571,8 @@ async function renderShelf() {
                     ${it.trajectory ? `<button class="mini" data-edit-traj="${it.id}">编辑</button>` : ''}
                     ${it.trajectory ? `<button class="mini" data-export-traj="${it.id}">网页包</button>` : ''}
                     ${it.trajectory ? `<button class="mini" data-export-xhs="${it.id}">小红书 18 张</button>` : ''}
+                    <span class="row-more__sep"></span>
+                    ${it.book ? `<button class="mini danger" data-del-book="${it.id}">删除合集</button>` : `<button class="mini danger" data-del-job="${it.id}">删除</button>`}
                   </div></details>`
                 : ''
             }
@@ -2553,7 +2619,7 @@ async function renderShelf() {
         if (!job) return;
         switchTab('make');
         showRunning(job, 'job', job.title);
-        await pollJob(job.id, job.title).catch((err) => alert(err.message));
+        await pollJob(job.id, job.title).catch((err) => uiToast(err.message, 'error'));
       }),
     );
 
@@ -2569,7 +2635,7 @@ async function renderShelf() {
           'book',
           book.title,
         );
-        await pollBook(book.id, book.title).catch((err) => alert(err.message));
+        await pollBook(book.id, book.title).catch((err) => uiToast(err.message, 'error'));
       }),
     );
 
@@ -2591,9 +2657,35 @@ async function renderShelf() {
           switchTab('make');
           await pollJob(btn.dataset.regenJob, '');
         } catch (err) {
-          alert(err.message);
+          uiToast(err.message, 'error');
           btn.disabled = false;
           btn.textContent = label;
+        }
+      }),
+    );
+
+  $('#shelf')
+    .querySelectorAll('[data-del-job], [data-del-book]')
+    .forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const isBook = Boolean(btn.dataset.delBook);
+        const id = btn.dataset.delBook || btn.dataset.delJob;
+        const ok = await uiConfirm(
+          `删除${isBook ? '这个合集' : '这一篇'}？相关文件和快照会一起删掉，不能撤销。`,
+          { danger: true },
+        );
+        if (!ok) return;
+        btn.disabled = true;
+        btn.textContent = '删除中…';
+        try {
+          await api(`/api/${isBook ? 'book' : 'job'}/${id}`, { method: 'DELETE' });
+          uiToast('已删除');
+          await loadState().catch(() => {});
+          renderShelf();
+        } catch (err) {
+          uiToast(err.message, 'error');
+          btn.disabled = false;
+          btn.textContent = isBook ? '删除合集' : '删除';
         }
       }),
     );
@@ -2609,7 +2701,7 @@ async function renderShelf() {
           switchTab('make');
           await pollBook(btn.dataset.resumeBook);
         } catch (err) {
-          alert(err.message);
+          uiToast(err.message, 'error');
           btn.disabled = false;
           btn.textContent = '继续';
         }
@@ -2663,7 +2755,7 @@ async function renderShelf() {
           switchTab('make');
           await pollJob(btn.dataset.resume, '');
         } catch (err) {
-          alert(err.message);
+          uiToast(err.message, 'error');
           btn.disabled = false;
           btn.textContent = '继续';
         }
@@ -2747,7 +2839,7 @@ async function loadSnapshots() {
           panel.hidden = true;
           $('#save-msg').textContent = '已恢复到所选快照。';
         } catch (err) {
-          alert(err.message);
+          uiToast(err.message, 'error');
           btn.disabled = false;
           btn.textContent = '恢复';
         }
@@ -2812,7 +2904,7 @@ $('#undo-last').addEventListener('click', async () => {
     if (res.bookUrl) setPreview(res.bookUrl);
     $('#save-msg').textContent = `已撤销：${res.reason || '上一次操作'}`;
   } catch (err) {
-    alert(err.message);
+    uiToast(err.message, 'error');
   } finally {
     btn.disabled = false;
     btn.textContent = label;
@@ -2833,11 +2925,23 @@ $('#regen-chapter').addEventListener('click', async () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ scope: 'figures' }),
     });
+    const deadline = Date.now() + 20 * 60 * 1000;
+    let misses = 0;
     for (;;) {
       await new Promise((r) => setTimeout(r, 3000));
-      const job = await api(`/api/job/${state.editingJob}`);
+      if (Date.now() > deadline) throw new Error('等太久了，去作品里看进度');
+      let job;
+      try {
+        job = await api(`/api/job/${state.editingJob}`);
+        misses = 0;
+      } catch (err) {
+        misses += 1;
+        if (misses > 10) throw err;
+        continue;
+      }
       if (job.status === 'done') break;
       if (job.status === 'error') throw new Error(job.error || '重画失败');
+      if (job.status !== 'running') throw new Error('任务已停下（可能在重启），去作品里点「继续」');
     }
     let bookUrl = null;
     if (state.editingBook) {
@@ -2850,7 +2954,7 @@ $('#regen-chapter').addEventListener('click', async () => {
     $('#save-msg').textContent = '本篇图已重画，合集已重排。';
   } catch (err) {
     $('#save-msg').textContent = `重画失败：${err.message}`;
-    alert(err.message);
+    uiToast(err.message, 'error');
   } finally {
     btn.disabled = false;
     btn.textContent = label;
@@ -2886,5 +2990,12 @@ loadState().catch((err) => {
   document.body.append(pre);
 });
 
+const TABS = ['make', 'setup', 'shelf', 'edit'];
 const hash = location.hash.slice(1);
-if (['make', 'setup', 'shelf', 'edit'].includes(hash)) switchTab(hash);
+if (TABS.includes(hash)) switchTab(hash, { push: false });
+
+// 浏览器前进/后退能回到上一个标签页
+window.addEventListener('popstate', () => {
+  const name = location.hash.slice(1) || 'make';
+  if (TABS.includes(name)) switchTab(name, { push: false });
+});

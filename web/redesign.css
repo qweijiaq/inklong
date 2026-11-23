@@ -1,27 +1,13 @@
 /* 2026 UI refresh: 清晰优先，纸感保留 */
+
+/* 只保留形状/阴影这类观感令牌；颜色一律继承 style.css（即 THEME.md 的 folio 值） */
 :root {
-  --paper: #f6f4ed;
-  --paper-deep: #eeece4;
-  --surface: #fffdf8;
-  --surface-2: #f0eee6;
-  --surface-3: #e5e2d8;
-  --ink: #1d1d19;
-  --ink-soft: #53524a;
-  --ink-faint: #767367;
-  --line: #dfdacd;
-  --line-strong: #bfb8a7;
-  --accent: #2f4f9e;
-  --accent-strong: #223d7d;
-  --accent-soft: #e5eaf7;
-  --danger: #a84a3a;
-  --hand: "LXGW WenKai", "Songti SC", serif;
-  --serif: "Songti SC", "LXGW WenKai", Georgia, serif;
-  --sans: "PingFang SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --sketch: 18px;
   --sketch-sm: 12px;
   --shadow-sm: 0 1px 2px rgba(30, 30, 26, .05);
   --shadow-md: 0 18px 50px rgba(30, 30, 26, .10);
 }
+
 
 body {
   background:
@@ -59,7 +45,7 @@ body {
   place-items: center;
   border-radius: 12px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-family: var(--hand);
   font-size: 20px;
 }
@@ -496,7 +482,7 @@ button {
 button.primary {
   background: var(--accent);
   border: 1px solid var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 button.primary:hover { background: var(--accent-strong); transform: none; }
 button.ghost {
@@ -614,3 +600,8 @@ button.ghost:hover { border-color: var(--accent); color: var(--accent); transfor
     box-shadow: none;
   }
 }
+
+/* 作品卡「更多」里的分组分隔与危险操作 */
+.row-more__sep { display: block; height: 1px; margin: 6px 0; background: var(--line); }
+.mini.danger { color: var(--danger); }
+.mini.danger:hover { background: var(--surface-2); border-color: var(--danger); }
