@@ -117,6 +117,14 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* body 的 fixed 背景兜底：桌面端保留 fixed 让噪点纹理静止（观感不变）；
+   iOS Safari 上 fixed 背景滚动时抖动、动态视口下尺寸算错，触屏设备改回 scroll；
+   打印时 fixed 背景会错位/丢失，强制 scroll。噪点是细密平铺纹理，scroll 与 fixed 视觉差异可忽略，
+   深浅色都走同一组 CSS 变量（--paper/--ink），此处不涉及颜色，双轨不受影响。 */
+@media (hover: none) {
+  body { background-attachment: scroll; }
+}
+
 ::selection { background: var(--accent-soft); color: var(--ink); }
 
 .read-progress {
@@ -541,7 +549,7 @@ button:focus-visible {
 
 @media print {
   .read-progress, .doc-toc, .theme-toggle, .hero-scroll { display: none !important; }
-  body { background: #fff; }
+  body { background: #fff; background-attachment: scroll !important; }
   .doc { max-width: none; padding: 0; }
   .doc-section, .doc-closing, .doc-chapter { opacity: 1; transform: none; }
   .doc-section { break-inside: auto; }

@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { readFile } from 'node:fs/promises';
 import { screenshotHtml, findChromePath } from './raster.js';
 import { trajectoryTheme } from './theme.js';
 
@@ -376,6 +377,62 @@ function previewHtml(files, title) {
 <main>${files.map((f) => `<figure><img src="${encodeURI(f)}"><figcaption>${esc(basename(f))}</figcaption></figure>`).join('')}</main>`;
 }
 
+// HTML 降级包的预览：没有 PNG 可平铺，改用 iframe 按 1080×1440 原样渲染，
+// 用容器查询（cqi）把每张卡等比缩进网格里；浏览器不支持 cqi 时退化为只显示卡片左上角。
+function htmlPreviewHtml(files, title) {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)} · 卡组预览</title>
+<style>
+body{margin:0;background:#eee;font-family:"PingFang SC",-apple-system,sans-serif}
+h1{font-size:18px;margin:0;padding:20px 20px 4px}
+p.tip{margin:0;padding:0 20px 12px;font-size:13px;line-height:1.7;color:#666}
+main{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;padding:20px}
+figure{margin:0;background:#fff;padding:8px}
+.frame{width:100%;aspect-ratio:1080/1440;overflow:hidden;position:relative;background:#fff}
+iframe{position:absolute;top:0;left:0;width:1080px;height:1440px;border:0;transform:scale(calc(100cqi / 1080));transform-origin:0 0}
+.frame{container-type:inline-size}
+figcaption{font-size:12px;padding:6px 2px;color:#555}
+</style></head><body>
+<h1>${esc(title)} · 共 ${files.length} 张卡</h1>
+<p class="tip">降级 HTML 包：每张卡在上方框内按 1080×1440 原样渲染，点开单独文件即可逐张截图出图。卡内字体引用同目录的 LXGWWenKai-subset.woff2，缺字体时自动回退系统字体。</p>
+<main>${files.map((f) => `<figure><div class="frame"><iframe src="${encodeURI(f)}" loading="lazy" title="${esc(basename(f))}"></iframe></div><figcaption>${esc(basename(f))}</figcaption></figure>`).join('')}</main>
+</body></html>`;
+}
+
+function cardBaseName(card) {
+  const label = card.kind === 'cover' ? 'cover'
+    : card.kind === 'route' ? 'route'
+    : card.kind === 'chapter' ? `chapter-${pad(card.no)}`
+    : card.kind === 'stop' ? `station-${pad(card.no)}`
+    : card.kind === 'closing' ? 'closing'
+    : 'credits';
+  return `${pad(card.no)}-${safeName(label, card.kind)}`;
+}
+
+// Chrome 缺失时的降级产物：不截图、纯字符串。每张卡输出独立 NN-slug.html
+// （cardHtml 本身内联全部样式并锁死 1080×1440 视口，直接复用，不重写版式），
+// 外加 preview.html 网格平铺和 caption.txt。
+// 字体：卡内 @font-face 用相对路径引用 LXGWWenKai-subset.woff2，
+// 「需与字体文件同目录」——传入 fontPath 时顺带把 woff2 打进包里，
+// 否则目录里没有字体文件，浏览器按 cardHtml 里的回退链落到苹方/系统字体。
+export async function renderXhsHtmlZip(trajectory, { max = 18, fontPath = '' } = {}) {
+  const plan = buildXhsPlan(trajectory, max);
+  const zip = new JSZip();
+  const files = [];
+  const fontUrl = 'LXGWWenKai-subset.woff2';
+  for (const card of plan.cards) {
+    const name = `${cardBaseName(card)}.html`;
+    zip.file(name, cardHtml(card, trajectory, plan, fontUrl));
+    files.push(name);
+  }
+  if (fontPath) {
+    await readFile(fontPath).then((buf) => zip.file(fontUrl, buf)).catch(() => {});
+  }
+  zip.file('caption.txt', captionText(trajectory, plan.cards.length));
+  zip.file('preview.html', htmlPreviewHtml(files, trajectory.title || '卡组'));
+  const buffer = await zip.generateAsync({ type: 'nodebuffer' });
+  return { buffer, cards: plan.cards.length, files };
+}
+
 export async function renderXhsZip({ trajectory, max = 18, fontPath = '' }) {
   // 先把「本机没有 Chrome」和「截图环节本身失败」分开报，前者用户能自己绕过去。
   if (!(await findChromePath())) {
@@ -389,13 +446,7 @@ export async function renderXhsZip({ trajectory, max = 18, fontPath = '' }) {
     const html = cardHtml(card, trajectory, plan, fontUrl);
     const png = await screenshotHtml(html, W, H, { scale: 1 });
     if (!png) throw new Error(`第 ${pad(card.no)} 张卡片截图失败，请确认本机 Chrome 可用（可改用下载 HTML 包自行截图）`);
-    const label = card.kind === 'cover' ? 'cover'
-      : card.kind === 'route' ? 'route'
-      : card.kind === 'chapter' ? `chapter-${pad(card.no)}`
-      : card.kind === 'stop' ? `station-${pad(card.no)}`
-      : card.kind === 'closing' ? 'closing'
-      : 'credits';
-    const name = `${pad(card.no)}-${safeName(label, card.kind)}.png`;
+    const name = `${cardBaseName(card)}.png`;
     zip.file(name, png);
     files.push(name);
   }
