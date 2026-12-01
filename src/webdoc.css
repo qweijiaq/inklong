@@ -25,46 +25,73 @@
   --sans: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   /* 66ch ≈ 31 个汉字一行（1ch≈0.47em），实测最舒服，别按拉丁字母的 66 字符理解 */
   --measure: 66ch;
+
+  /* 图底（图形画布）：THEME.md 约定插图永远贴浅纸面，深浅两种模式下都留在亮底，
+     所以正文切深色时这一项要单独翻。#f2efe6 不在 folio 令牌表里，是有意比 surface
+     更亮一档的插图底，不是漂移。 */
+  --figure-frame-bg: var(--surface);
+
+  /* folioDark（src/theme.js）的深色值，只写这一份。
+     下面两个开关——显式 data-theme="dark" 和「系统深色且没手动选过」——
+     一个受 @media 约束、一个不受，选择器没法并成一个，所以各自只做名称映射，
+     不再抄一遍十六进制。改深色时只动这里。 */
+  --dark-paper: #1a1a18;
+  --dark-paper-deep: #161614;
+  --dark-surface: #21211e;
+  --dark-surface-2: #292824;
+  --dark-ink: #ebe8de;
+  --dark-ink-soft: #b5b1a5;
+  --dark-ink-faint: #979287;
+  --dark-line: #3a3832;
+  --dark-line-strong: #514d44;
+  --dark-accent: #8fa8e0;
+  --dark-accent-strong: #a9bdec;
+  --dark-accent-soft: #252d40;
+  --dark-success: #8fb3a1;
+  --dark-danger: #e08173;
+  /* 深色下把图底抬亮一档（插图永远浅纸面），两处开关都引用它 */
+  --figure-frame-lift: #f2efe6;
 }
 
+/* 深色映射：值只在 :root 的 --dark-* 里写了一次，这里两处开关各自把它接上。
+   1) 用户手动选了深色 → 无条件生效；
+   2) 系统是深色、用户还没手动选过 → 跟着系统走（受 @media 约束，没法和上面并成一个选择器）。 */
 html[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #1a1a18;
-  --paper-deep: #161614;
-  --surface: #21211e;
-  --surface-2: #292824;
-  --ink: #ebe8de;
-  --ink-soft: #b5b1a5;
-  --ink-faint: #979287;
-  --line: #3a3832;
-  --line-strong: #514d44;
-  --accent: #8fa8e0;
-  --accent-strong: #a9bdec;
-  --accent-soft: #252d40;
-  --success: #8fb3a1;
-  --danger: #e08173;
+  --paper: var(--dark-paper);
+  --paper-deep: var(--dark-paper-deep);
+  --surface: var(--dark-surface);
+  --surface-2: var(--dark-surface-2);
+  --ink: var(--dark-ink);
+  --ink-soft: var(--dark-ink-soft);
+  --ink-faint: var(--dark-ink-faint);
+  --line: var(--dark-line);
+  --line-strong: var(--dark-line-strong);
+  --accent: var(--dark-accent);
+  --accent-strong: var(--dark-accent-strong);
+  --accent-soft: var(--dark-accent-soft);
+  --success: var(--dark-success);
+  --danger: var(--dark-danger);
+  --figure-frame-bg: var(--figure-frame-lift);
 }
-html[data-theme="dark"] .doc-figure-frame { background: #f2efe6; border-color: #57534a; }
-
-/* 系统是深色、用户又没手动选过时，跟着系统走 */
 @media (prefers-color-scheme: dark) {
-  html:not([data-theme]) { color-scheme: dark; }
-  html:not([data-theme]) .doc-figure-frame { background: #f2efe6; border-color: #57534a; }
   html:not([data-theme]) {
-  --paper: #1a1a18;
-  --paper-deep: #161614;
-  --surface: #21211e;
-  --surface-2: #292824;
-  --ink: #ebe8de;
-  --ink-soft: #b5b1a5;
-  --ink-faint: #979287;
-  --line: #3a3832;
-  --line-strong: #514d44;
-  --accent: #8fa8e0;
-  --accent-strong: #a9bdec;
-  --accent-soft: #252d40;
-  --success: #8fb3a1;
-  --danger: #e08173;
+    color-scheme: dark;
+    --paper: var(--dark-paper);
+    --paper-deep: var(--dark-paper-deep);
+    --surface: var(--dark-surface);
+    --surface-2: var(--dark-surface-2);
+    --ink: var(--dark-ink);
+    --ink-soft: var(--dark-ink-soft);
+    --ink-faint: var(--dark-ink-faint);
+    --line: var(--dark-line);
+    --line-strong: var(--dark-line-strong);
+    --accent: var(--dark-accent);
+    --accent-strong: var(--dark-accent-strong);
+    --accent-soft: var(--dark-accent-soft);
+    --success: var(--dark-success);
+    --danger: var(--dark-danger);
+    --figure-frame-bg: var(--figure-frame-lift);
   }
 }
 
@@ -322,7 +349,9 @@ body {
 
 .doc-figure { margin: 0; }
 .doc-figure-frame {
-  background: var(--surface);
+  /* 图底永远贴浅纸面（--figure-frame-bg 在深色表里翻成 #f2efe6），
+     描边沿用 --line-strong：深色下即 folioDark 的 #514d44，不再单独写十六进制。 */
+  background: var(--figure-frame-bg);
   border-top: 1px solid var(--line-strong);
   border-bottom: 1px solid var(--line-strong);
   padding: clamp(10px, 2vw, 22px);

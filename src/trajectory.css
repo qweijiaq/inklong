@@ -4,11 +4,16 @@
   font-display: swap;
 }
 
+/* 令牌唯一来源是 src/theme.js（folio / folioDark）。这里的变量表和下面的
+   .traj[data-tone="*"] 色板与 theme.js 一一对应：CSS 侧无法 import JS，
+   改任意一边都要同步另一边（JS 侧：trajectory.js / xhs.js / og.js 读 theme.js）。 */
 :root {
+  color-scheme: light;
   --paper: #f4f3ee;
   --paper-deep: #ecebe4;
   --surface: #fbfaf5;
   --surface-2: #eeede6;
+  --surface-3: #e4e2d9;
   --ink: #1e1e1a;
   --ink-soft: #56554d;
   --ink-faint: #6f6d62;
@@ -17,6 +22,7 @@
   --accent: #2f4f9e;
   --accent-strong: #223d80;
   --accent-soft: #e1e6f3;
+  --success: #3f6b57;
   --danger: #a64232;
   --hand: "Hannotate SC", "HanziPen SC", "Kaiti SC", "STKaiti", "KaiTi", "LXGW WenKai", "Songti SC", Georgia, serif;
   --serif: "Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", "LXGW WenKai", Georgia, serif;
@@ -36,6 +42,8 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 长卷四色板（陶土橙 / 靛蓝 / 玉绿 / 绯红）。值与 src/theme.js 的
+   trajectoryThemes 逐项对应，两边要一起改。默认 tone 也是陶土橙。 */
 .traj {
   --paper: #f8f1e8;
   --surface: #fffaf4;
@@ -84,6 +92,55 @@ body {
   --accent-soft: #f1dce0;
   --line: #e0cfd2;
   --line-strong: #c3a9ae;
+}
+
+/* ── 深色模式 ─────────────────────────────────────────────────────
+   约定与 webdoc.css 相同：html[data-theme="dark"] 覆盖变量，值取 theme.js 的
+   folioDark，右上角按钮切换、localStorage 记忆。
+   差别在于触发方式：长卷页面 <head> 里有一段尽早执行的内联脚本，会把
+   「系统偏好」和「用户手动选择」统一写成 data-theme，所以这里只需要一张深色表，
+   不必像 webdoc 那样再为 prefers-color-scheme 复制一遍变量。
+   关掉 JS 的读者拿到浅色版，长卷本身仍完整可读。
+   特异性：html[data-theme="dark"] .traj = (0,2,1) > .traj[data-tone] = (0,2,0)，
+   所以下面的基表能盖住浅色色板；tone 之间只换强调色三件套。
+   基表同时挂在 html 和 .traj 上（共用一个声明块），让 body、切换按钮这些
+   .traj 之外的元素也拿到同一份深色值。 */
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+html[data-theme="dark"],
+html[data-theme="dark"] .traj {
+  --paper: #1a1a18;
+  --paper-deep: #161614;
+  --surface: #21211e;
+  --surface-2: #292824;
+  --surface-3: #34322c;
+  --ink: #ebe8de;
+  --ink-soft: #b5b1a5;
+  --ink-faint: #979287;
+  --line: #3a3832;
+  --line-strong: #514d44;
+  --accent: #8fa8e0;
+  --accent-strong: #a9bdec;
+  --accent-soft: #252d40;
+  --success: #8fb3a1;
+  --danger: #e08173;
+}
+/* 靛蓝在深色下与 folioDark 的强调色重合，由基表直接提供，不再单列。 */
+html[data-theme="dark"] .traj[data-tone="terracotta"] {
+  --accent: #dd9d83;
+  --accent-strong: #e7b6a0;
+  --accent-soft: #3a2a24;
+}
+html[data-theme="dark"] .traj[data-tone="jade"] {
+  --accent: #8fb3a1;
+  --accent-strong: #a8c9b6;
+  --accent-soft: #24302a;
+}
+html[data-theme="dark"] .traj[data-tone="crimson"] {
+  --accent: #d7939c;
+  --accent-strong: #e5aab3;
+  --accent-soft: #35262a;
 }
 
 .traj-progress {
@@ -260,21 +317,12 @@ html.js .route-path {
   animation: route-draw 2.4s cubic-bezier(.2, .7, .2, 1) .25s forwards;
 }
 @keyframes route-draw { to { stroke-dashoffset: 0; } }
-html.js .route-node circle { opacity: 0; animation: node-in .5s ease forwards; }
-html.js .route-node:nth-of-type(1) circle { animation-delay: .4s; }
-html.js .route-node:nth-of-type(2) circle { animation-delay: .5s; }
-html.js .route-node:nth-of-type(3) circle { animation-delay: .6s; }
-html.js .route-node:nth-of-type(4) circle { animation-delay: .7s; }
-html.js .route-node:nth-of-type(5) circle { animation-delay: .8s; }
-html.js .route-node:nth-of-type(6) circle { animation-delay: .9s; }
-html.js .route-node:nth-of-type(7) circle { animation-delay: 1s; }
-html.js .route-node:nth-of-type(8) circle { animation-delay: 1.1s; }
-html.js .route-node:nth-of-type(9) circle { animation-delay: 1.2s; }
-html.js .route-node:nth-of-type(10) circle { animation-delay: 1.3s; }
-html.js .route-node:nth-of-type(11) circle { animation-delay: 1.4s; }
-html.js .route-node:nth-of-type(12) circle { animation-delay: 1.5s; }
+html.js .route-node circle { opacity: 0; animation: node-in .5s ease var(--node-delay, .4s) forwards; }
+/* 入场节拍由 --i（站点序号，trajectory.js 写在 <g> 上）驱动，任意站数都错开；
+   min() 把上限压在 24 站，长轨迹不至于画十几秒。 */
+html.js .route-node { --node-delay: calc(.4s + min(var(--i, 0), 24) * .06s); }
 @keyframes node-in { to { opacity: 1; } }
-html.js .route-node text { opacity: 0; animation: node-in .5s ease .7s forwards; }
+html.js .route-node text { opacity: 0; animation: node-in .5s ease calc(var(--node-delay, .4s) + .25s) forwards; }
 
 .traj-timeline {
   position: relative;
@@ -425,6 +473,10 @@ html.js .traj-stop.is-visible { opacity: 1; transform: none; }
 .traj-stop.right .traj-card::after { left: calc(-1 * (clamp(20px, 4vw, 70px) + 38px)); }
 .traj-stop.right .traj-card { transform: rotate(-.35deg); }
 .traj-stop.left .traj-card { transform: rotate(.35deg); }
+/* 入场带一点横向分量：左列从左、右列从右，和交替时间线的方向对上。
+   位移只有 34px，且 .traj 本身就是 overflow: hidden，不会撑出横向滚动条。 */
+html.js .traj-stop:not(.is-visible).left .traj-card { transform: translateX(-34px) rotate(.35deg); }
+html.js .traj-stop:not(.is-visible).right .traj-card { transform: translateX(34px) rotate(-.35deg); }
 
 .traj-icon {
   position: absolute;
@@ -925,6 +977,9 @@ html.js .traj-stop.is-visible { opacity: 1; transform: none; }
 
 .traj-stop.kind-number .traj-card { padding-bottom: 18px; }
 .traj-stop.kind-quote .traj-detail { font-size: .92em; }
+/* 大字号站和引言站的角标让位给主角，别和 .traj-number / blockquote 打架。 */
+.traj-stop.kind-number .traj-icon,
+.traj-stop.kind-quote .traj-icon { opacity: .5; }
 
 .traj-closing {
   max-width: 1120px;
@@ -1032,6 +1087,26 @@ html.js .traj-stop.is-visible { opacity: 1; transform: none; }
 
 a { color: var(--accent); }
 a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+/* 深浅色手动切换：与 webdoc 的 .theme-toggle 同一套做法，位置按长卷放在右上角。 */
+.theme-toggle {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 40;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.theme-toggle:hover { border-color: var(--accent); }
+.theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 @media (max-width: 860px) {
   .traj-hero {
@@ -1151,6 +1226,10 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     transform: none;
     justify-self: stretch;
   }
+  /* 窄屏改成单列后，入场不再分左右，卡片只随区块淡入。
+     特异性和上面的 .left/.right 规则持平（5 个类），靠后写在源头覆盖。 */
+  html.js .traj-stop.left:not(.is-visible) .traj-card,
+  html.js .traj-stop.right:not(.is-visible) .traj-card { transform: none; }
   .traj-card { padding: 20px 18px; }
   .traj-card::after { display: none; }
   .traj-closing, .traj-sources { padding-left: 20px; padding-right: 20px; }
@@ -1167,4 +1246,29 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   html.js .traj-stop { opacity: 1; transform: none; transition: none; }
   html.js .route-path { stroke-dashoffset: 0; animation: none; }
   html.js .route-node circle, html.js .route-node text { opacity: 1; animation: none; }
+}
+
+/* 打印 / 导出 PDF 的基础兜底：固定元素和交互提示不上纸，
+   长卷的横向滚动容器放开，靠 data-reveal 的区块一律显形（打印不触发 IntersectionObserver）。
+   深色模式下的配色由 trajectory.js 里 beforeprint 之前把 data-theme 归一成 light 负责，
+   这里不再抄一份浅色表。 */
+@media print {
+  .traj-progress, .theme-toggle, .traj-scroll, .traj-map-hint, .traj-figure-hint { display: none !important; }
+  html { scroll-behavior: auto; }
+  body { background: #fff; }
+  .traj { overflow: visible; min-height: 0; }
+  .traj-hero { padding-top: 24px; }
+  .traj-map-scroll, .traj-figure-body { overflow: visible; box-shadow: none; }
+  .route-map, .traj-route, .traj-relations { min-width: 0; }
+  .traj-stop { margin-bottom: 26px; }
+  /* 路线总览的描线和节点靠 CSS 动画显形，打印时动画不会跑完，直接给到终态 */
+  html.js .route-path { stroke-dashoffset: 0; animation: none; }
+  html.js .route-node circle, html.js .route-node text { opacity: 1; animation: none; }
+  .traj-card { width: 100%; box-shadow: none; break-inside: avoid; }
+  /* !important：未入场的卡片带 translateX(±34px)，特异性比这里高，
+     打印时不强制归零就会整排卡片错位。 */
+  html.js .traj-stop .traj-card { transform: none !important; }
+  .traj-figure, .traj-era, .traj-epilogue, .traj-closing { break-inside: avoid; }
+  html.js [data-reveal] { opacity: 1 !important; transform: none !important; transition: none !important; }
+  a { color: inherit; text-decoration: none; }
 }

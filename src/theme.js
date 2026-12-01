@@ -49,6 +49,75 @@ export const folioDark = {
   relation3: '#a998c4',
 };
 
+// 轨迹长卷专用的四色板：陶土橙 / 靛蓝 / 玉绿 / 绯红（README 里宣传的产品特性）。
+//
+// 它不是 folio 强调色的替代品，只作用于「一条线」长卷页面和它的导出物
+// （卡组截图、OG 头图、页面 meta）。书的正文、图解、工作台仍然只能用上面的
+// folio / folioDark 令牌，THEME.md「不要把强调色换回砖红」不适用于这里。
+// 色板值保持原样（是设计意图，不是令牌漂移），但只在这一处定义：
+// src/trajectory.css 的 .traj[data-tone="*"] 与本表一一对应，CSS 无法 import JS，
+// 改动时两边同步；JS 侧（trajectory.js / xhs.js / og.js）一律从这里取。
+//
+// dark 子表按 folioDark 的推导方式得到（色相不变、亮度提到 ~71%、饱和度略增），
+// 纸面 / 墨色 / 线等中性色在深色下直接复用 folioDark，不再按色调分裂。
+export const trajectoryThemes = {
+  terracotta: {
+    label: '陶土橙',
+    paper: '#f8f1e8',
+    surface: '#fffaf4',
+    accent: '#a94f31',
+    accentStrong: '#8d3f27',
+    accentSoft: '#f1d9cd',
+    line: '#ddcfc2',
+    lineStrong: '#bfa995',
+    ink: folio.ink,
+    dark: { accent: '#dd9d83', accentStrong: '#e7b6a0', accentSoft: '#3a2a24' },
+  },
+  indigo: {
+    label: '靛蓝',
+    paper: '#f1f3f8',
+    surface: '#fbfcff',
+    accent: '#314f9e',
+    accentStrong: '#223d80',
+    accentSoft: '#dde5f5',
+    line: '#cdd4e1',
+    lineStrong: '#a8b3c8',
+    ink: folio.ink,
+    dark: { accent: folioDark.accent, accentStrong: folioDark.accentStrong, accentSoft: folioDark.accentSoft },
+  },
+  jade: {
+    label: '玉绿',
+    paper: '#f1f5ef',
+    surface: '#fbfdf9',
+    accent: '#3f6b57',
+    accentStrong: '#2c4f3f',
+    accentSoft: '#dfece4',
+    line: '#cdd9cf',
+    lineStrong: '#a7b9ab',
+    ink: folio.ink,
+    dark: { accent: folioDark.success, accentStrong: '#a8c9b6', accentSoft: '#24302a' },
+  },
+  crimson: {
+    label: '绯红',
+    paper: '#f9f0f1',
+    surface: '#fffafb',
+    accent: '#9e3f4b',
+    accentStrong: '#792c37',
+    accentSoft: '#f1dce0',
+    line: '#e0cfd2',
+    lineStrong: '#c3a9ae',
+    ink: folio.ink,
+    dark: { accent: '#d7939c', accentStrong: '#e5aab3', accentSoft: '#35262a' },
+  },
+};
+
+export const trajectoryThemeNames = Object.keys(trajectoryThemes);
+
+/** 取长卷色板：名字不认识时退回陶土橙，调用方不必自己做白名单。 */
+export function trajectoryTheme(name) {
+  return trajectoryThemes[name] || trajectoryThemes.terracotta;
+}
+
 // 与 folio 完全一致；Hannotate / Kaiti 缺失时回退到随书分发的霞鹜文楷。
 export const fonts = {
   hand:

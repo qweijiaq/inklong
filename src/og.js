@@ -1,12 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { rasterizeSvg } from './raster.js';
-
-const THEMES = {
-  terracotta: { paper: '#f8f1e8', surface: '#fffaf4', accent: '#a94f31', ink: '#1e1e1a', soft: '#f1d9cd' },
-  indigo: { paper: '#f1f3f8', surface: '#fbfcff', accent: '#314f9e', ink: '#1e1e1a', soft: '#dde5f5' },
-  jade: { paper: '#f1f5ef', surface: '#fbfdf9', accent: '#3f6b57', ink: '#1e1e1a', soft: '#dfece4' },
-  crimson: { paper: '#f9f0f1', surface: '#fffafb', accent: '#9e3f4b', ink: '#1e1e1a', soft: '#f1dce0' },
-};
+import { trajectoryTheme } from './theme.js';
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -31,7 +25,9 @@ function wrap(text, perLine, max = 2) {
 }
 
 export function trajectoryOgSvg(data) {
-  const theme = THEMES[data?.theme] || THEMES.terracotta;
+  // 色板唯一来源：src/theme.js 的 trajectoryThemes（模板里的 soft 即色板的 accentSoft）。
+  const palette = trajectoryTheme(data?.theme);
+  const theme = { ...palette, soft: palette.accentSoft };
   const W = 1200;
   const H = 630;
   const title = wrap(data?.title || '一条线', 12, 2);

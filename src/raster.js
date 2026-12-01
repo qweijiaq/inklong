@@ -37,6 +37,22 @@ async function findChrome() {
   return chromePathPromise;
 }
 
+/** 调用方需要区分「没装 Chrome」和「渲染失败」时用它，别把两种失败混成一句话。 */
+export { findChrome as findChromePath };
+
+// 截图前留给页面的「虚拟时间」：字体、外链样式在这段预算里加载完才落画，
+// 否则无头 Chrome 可能在 LXGW WenKai 就绪前就截图，出图变成系统字体的退行版。
+const RENDER_BUDGET_MS = 15000;
+
+const RENDER_FLAGS = [
+  '--headless=new',
+  '--disable-gpu',
+  '--hide-scrollbars',
+  '--allow-file-access-from-files',
+  '--run-all-compositor-stages-before-draw',
+  `--virtual-time-budget=${RENDER_BUDGET_MS}`,
+];
+
 /**
  * 用本机 Chrome 把 SVG 渲染成 PNG。
  * 找不到 Chrome 或渲染失败时返回 null，调用方可以退回 SVG。
@@ -64,16 +80,13 @@ svg{display:block;width:${w}px;height:${h}px;}
     await execFileAsync(
       chrome,
       [
-        '--headless=new',
-        '--disable-gpu',
-        '--hide-scrollbars',
-        '--allow-file-access-from-files',
+        ...RENDER_FLAGS,
         `--force-device-scale-factor=${scale}`,
         `--window-size=${w},${h}`,
         `--screenshot=${pngPath}`,
         pathToFileURL(htmlPath).href,
       ],
-      { timeout: 30000, maxBuffer: 1024 * 1024 },
+      { timeout: 45000, maxBuffer: 1024 * 1024 },
     );
     return await readFile(pngPath);
   } catch {
@@ -97,16 +110,14 @@ export async function screenshotHtml(html, width, height, { scale = 1 } = {}) {
     await execFileAsync(
       chrome,
       [
-        '--headless=new',
-        '--disable-gpu',
-        '--hide-scrollbars',
-        '--allow-file-access-from-files',
+        ...RENDER_FLAGS,
         `--force-device-scale-factor=${scale}`,
         `--window-size=${w},${h}`,
         `--screenshot=${pngPath}`,
         pathToFileURL(htmlPath).href,
       ],
-      { timeout: 30000, maxBuffer: 1024 * 1024 },
+      // 预算给足 15s 虚拟时间：卡片里的霞鹜文楷是本地字体，加载完才截图。
+      { timeout: 45000, maxBuffer: 1024 * 1024 },
     );
     return await readFile(pngPath);
   } catch {

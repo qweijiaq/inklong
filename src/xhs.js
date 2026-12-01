@@ -1,17 +1,11 @@
 import JSZip from 'jszip';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { screenshotHtml } from './raster.js';
+import { screenshotHtml, findChromePath } from './raster.js';
+import { trajectoryTheme } from './theme.js';
 
 const W = 1080;
 const H = 1440;
-
-const THEMES = {
-  terracotta: { paper: '#f8f1e8', surface: '#fffaf4', accent: '#a94f31', ink: '#1e1e1a', soft: '#f1d9cd', line: '#ddcfc2' },
-  indigo: { paper: '#f1f3f8', surface: '#fbfcff', accent: '#314f9e', ink: '#1e1e1a', soft: '#dde5f5', line: '#cdd4e1' },
-  jade: { paper: '#f1f5ef', surface: '#fbfdf9', accent: '#3f6b57', ink: '#1e1e1a', soft: '#dfece4', line: '#cdd9cf' },
-  crimson: { paper: '#f9f0f1', surface: '#fffafb', accent: '#9e3f4b', ink: '#1e1e1a', soft: '#f1dce0', line: '#e0cfd2' },
-};
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -114,6 +108,8 @@ function pickRoutePoints(trajectory, selectedStops, count = 6) {
 
 export function buildXhsPlan(trajectory, max = 18) {
   const limit = Math.min(18, Math.max(1, Number(max) || 18));
+  // 色板从 src/theme.js 的 trajectoryThemes 取，卡片模板里的 soft 就是色板的 accentSoft。
+  const palette = trajectoryTheme(trajectory.theme);
   const stops = trajectory.stops || [];
   let chapterCards = pickChapters(trajectory.chapters || [], 3);
   // 站点优先：站数装得下就一站不删，章节只占剩下的位置。
@@ -145,7 +141,7 @@ export function buildXhsPlan(trajectory, max = 18) {
   cards.forEach((c, i) => { c.no = i + 1; c.total = total; });
   return {
     cards,
-    theme: THEMES[trajectory.theme] || THEMES.terracotta,
+    theme: { ...palette, soft: palette.accentSoft },
     routePoints: pickRoutePoints(trajectory, pickedIdx.map((i) => stops[i]), 6),
     routeTitle: (trajectory.figures || []).find((f) => f.type === 'route')?.title || '这条路',
     routeNote: (trajectory.figures || []).find((f) => f.type === 'route')?.note || '只标关键节点，按先后排列。',
@@ -280,6 +276,8 @@ function cardHtml(card, trajectory, plan, fontUrl) {
   else if (card.kind === 'closing') body = closingCard(card, trajectory, plan);
   else body = creditsCard(card, trajectory, plan);
   return `<!doctype html><html><head><meta charset="utf-8"><style>
+/* font-display:block：字体没就绪前宁可留空白也不回退成苹方，
+   截图侧（raster.js）用 --virtual-time-budget 等字体加载完再落画，两者配套。 */
 @font-face{font-family:XHSWenKai;src:url("${fontUrl}") format("woff2");font-display:block;}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;width:${W}px;height:${H}px;overflow:hidden;background:${theme.paper};}
@@ -379,6 +377,10 @@ function previewHtml(files, title) {
 }
 
 export async function renderXhsZip({ trajectory, max = 18, fontPath = '' }) {
+  // 先把「本机没有 Chrome」和「截图环节本身失败」分开报，前者用户能自己绕过去。
+  if (!(await findChromePath())) {
+    throw new Error('未找到本机 Chrome，无法自动出图。可改用「下载 HTML 包」，在浏览器里打开后逐张截图。');
+  }
   const plan = buildXhsPlan(trajectory, max);
   const fontUrl = fontPath ? pathToFileURL(fontPath).href : '';
   const zip = new JSZip();
@@ -386,7 +388,7 @@ export async function renderXhsZip({ trajectory, max = 18, fontPath = '' }) {
   for (const card of plan.cards) {
     const html = cardHtml(card, trajectory, plan, fontUrl);
     const png = await screenshotHtml(html, W, H, { scale: 1 });
-    if (!png) throw new Error('卡片截图失败，请确认本机 Chrome 可用');
+    if (!png) throw new Error(`第 ${pad(card.no)} 张卡片截图失败，请确认本机 Chrome 可用（可改用下载 HTML 包自行截图）`);
     const label = card.kind === 'cover' ? 'cover'
       : card.kind === 'route' ? 'route'
       : card.kind === 'chapter' ? `chapter-${pad(card.no)}`

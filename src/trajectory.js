@@ -1,11 +1,18 @@
 import { renderIcon } from './icons.js';
+import { folioDark, trajectoryTheme, trajectoryThemeNames } from './theme.js';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 function themeName(theme) {
-  return ['terracotta', 'indigo', 'jade', 'crimson'].includes(theme) ? theme : 'terracotta';
+  return trajectoryThemeNames.includes(theme) ? theme : 'terracotta';
+}
+
+// 折行前先按字符裁短，超出长度用省略号收尾，别把标题生生截断成半截词。
+function clip(value, max) {
+  const chars = Array.from(String(value || ''));
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join('');
 }
 
 function routeMap(stops, range) {
@@ -43,10 +50,11 @@ function routeMap(stops, range) {
   });
 
   const nodes = points.map((p, i) => {
-    const label = String(p.title || '').slice(0, 12);
+    const label = clip(p.title, 12);
     const date = String(p.date || '').slice(0, 10);
     const last = i === points.length - 1;
-    return `<g class="route-node${last ? ' is-last' : ''}">
+    // --i 交给 trajectory.css 算入场节拍，站数再多也依次错开。
+    return `<g class="route-node${last ? ' is-last' : ''}" style="--i:${i}">
       <circle cx="${p.x}" cy="${p.y}" r="7" fill="var(--paper)" stroke="var(--accent)" stroke-width="2.4"/>
       <circle cx="${p.x}" cy="${p.y}" r="2.4" fill="var(--accent)"/>
       <text x="${p.x}" y="${p.y - 17}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="11" letter-spacing=".06em" fill="var(--accent)">${esc(date)}</text>
@@ -336,15 +344,27 @@ export function renderTrajectory(data, meta = {}) {
   const sources = data.sources || [];
   const uncertain = data.uncertain || [];
 
+  const palette = trajectoryTheme(theme);
+  const themeColorLight = palette.paper;
+  const themeColorDark = folioDark.paper;
+
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script>document.documentElement.classList.add('js');</script>
+<script>document.documentElement.classList.add('js');
+(() => {
+  // 深色偏好要在首屏样式生效前落到 html[data-theme] 上，否则刷新时会闪一下浅色。
+  // 系统偏好和用户手动选择都归一成显式取值，trajectory.css 里就只需要一张深色表。
+  var saved = null;
+  try { saved = localStorage.getItem('traj-theme'); } catch (e) { /* file:// 或隐私模式读不到就算了 */ }
+  var dark = saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+})();</script>
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
-<meta name="theme-color" content="${({ terracotta: '#f8f1e8', indigo: '#f1f3f8', jade: '#f1f5ef', crimson: '#f9f0f1' })[theme]}">
+<meta name="theme-color" content="${themeColorLight}">
 <meta property="og:type" content="article">
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
@@ -420,6 +440,7 @@ ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta property=
       : ''
   }
 </main>
+<button class="theme-toggle" id="theme-toggle" type="button" aria-label="切换明暗模式">◐</button>
 <script>
 (() => {
   const bar = document.querySelector('.traj-progress i');
@@ -428,15 +449,23 @@ ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta property=
   const update = () => {
     const root = document.documentElement;
     const max = root.scrollHeight - root.clientHeight;
-    bar.style.transform = 'scaleX(' + (max > 0 ? Math.min(1, root.scrollTop / max) : 0) + ')';
-    if (timeline) {
+    if (bar) bar.style.transform = 'scaleX(' + (max > 0 ? Math.min(1, root.scrollTop / max) : 0) + ')';
+    if (timeline && axis) {
       const rect = timeline.getBoundingClientRect();
       const total = rect.height || 1;
       const passed = Math.min(1, Math.max(0, (root.clientHeight * 0.55 - rect.top) / total));
       axis.style.transform = 'scaleY(' + passed + ')';
     }
   };
-  document.addEventListener('scroll', update, { passive: true });
+  // 滚动事件比一帧快得多，直接写样式会在长卷上掉帧：一个 rAF 周期内只算一次。
+  let ticking = false;
+  const onScroll = () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => { ticking = false; update(); });
+  };
+  document.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
   update();
 
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -454,6 +483,52 @@ ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta property=
   } else {
     items.forEach((el) => el.classList.add('is-visible'));
   }
+
+  const root = document.documentElement;
+  const toggle = document.getElementById('theme-toggle');
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const LIGHT_COLOR = ${JSON.stringify(themeColorLight)};
+  const DARK_COLOR = ${JSON.stringify(themeColorDark)};
+  const KEY = 'traj-theme';
+  const isDark = () => root.dataset.theme === 'dark';
+  const paint = () => {
+    if (meta) meta.setAttribute('content', isDark() ? DARK_COLOR : LIGHT_COLOR);
+    if (toggle) {
+      toggle.textContent = isDark() ? '◑' : '◐';
+      toggle.setAttribute('aria-pressed', isDark() ? 'true' : 'false');
+    }
+  };
+  const read = () => {
+    try { return localStorage.getItem(KEY); } catch (e) { return null; }
+  };
+  paint();
+  toggle?.addEventListener('click', () => {
+    const next = isDark() ? 'light' : 'dark';
+    root.dataset.theme = next;
+    try { localStorage.setItem(KEY, next); } catch (e) { /* 存不下就算了，不影响本次阅读 */ }
+    paint();
+  });
+  // 用户没手动选过时，跟着系统深色走
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  const onSystem = (e) => {
+    const saved = read();
+    if (saved === 'dark' || saved === 'light') return;
+    root.dataset.theme = e.matches ? 'dark' : 'light';
+    paint();
+  };
+  if (mq.addEventListener) mq.addEventListener('change', onSystem);
+  else if (mq.addListener) mq.addListener(onSystem);
+
+  // 打印 / 导出 PDF 回到浅色纸面，省墨也免得深色底被浏览器整个抹白后字看不清。
+  let printedDark = null;
+  window.addEventListener('beforeprint', () => {
+    if (!isDark()) return;
+    printedDark = true;
+    root.dataset.theme = 'light';
+  });
+  window.addEventListener('afterprint', () => {
+    if (printedDark) { root.dataset.theme = 'dark'; printedDark = null; }
+  });
 })();
 </script>
 </body>
