@@ -156,6 +156,18 @@ export function relaxFigure(figure, attempt) {
       }
     }
     let pruned = out.nodes.filter((node) => keep.has(node.id));
+    // 必保节点不足 10 时，按原顺序补回中间节点填满，避免把链裁成两头。
+    if (pruned.length < NODE_COUNT_MAX) {
+      const kept = new Set(pruned.map((n) => n.id));
+      for (const node of out.nodes) {
+        if (pruned.length >= NODE_COUNT_MAX) break;
+        if (!kept.has(node.id)) {
+          pruned.push(node);
+          kept.add(node.id);
+        }
+      }
+      pruned.sort((a, b) => out.nodes.indexOf(a) - out.nodes.indexOf(b));
+    }
     // emphasis 端点过多时按原顺序截到 10，强制保住最后一个节点。
     if (pruned.length > NODE_COUNT_MAX) {
       const lastId = last && last.id;

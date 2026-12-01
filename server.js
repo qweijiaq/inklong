@@ -1,12 +1,9 @@
 #!/usr/bin/env node
 import http from 'node:http';
-import dns from 'node:dns/promises';
 import { readFile, writeFile, stat, mkdir, readdir, rename, copyFile, rm, open } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { gzip } from 'node:zlib';
-import { promisify } from 'node:util';
 
 import { PROVIDERS, findProvider } from './src/models.js';
 import { loadConfig, saveConfig, resolveModelConfig, publicConfig, dataDir, configFile } from './src/config.js';
@@ -28,6 +25,8 @@ import { renderTrajectoryOg } from './src/og.js';
 import { testQiniu, publishTrajectory, normalizeQiniu, qiniuReady } from './src/qiniu.js';
 import { hydrateInfographic } from './src/figures/infographic.js';
 import { sanitizeFigure, sanitizeJobVisuals } from './src/sanitize.js';
+import { send, readJSON, safeJoin, serveFile, blockedRequest, sendZipBuffer, sendZip, sendStaticZip } from './src/server/http.js';
+import { decodeEntities, isPrivateIp, isPrivateHost, assertPublicHost, safeFetch, fetchUrlText } from './src/server/security.js';
 import { lintFigure, autoFixFigure, figureQualityIssues, figureVarietyWarnings } from './src/pipeline/validate.js';
 import { renderFigure } from './src/figures/index.js';
 import { checkOcclusion, relaxFigure } from './src/layout.js';
@@ -46,76 +45,15 @@ const runningJobs = new Set();
 const MAX_CHAPTER_CHARS = 60000;
 const DOC_VERSION = 5; // v5: 概念地图分层布局、因果链比例钳制、流程方向语义——旧作品启动时自动重排
 // 改动 src/pipeline/prompts.js 时手动 +1，避免旧缓存把新提示词顶掉。
-const PROMPT_VERSION = 'p4';
+const PROMPT_VERSION = 'p5';
 const MAX_SECTIONS = 20;
 const MAX_STOPS = 30;
 const MAX_RUNNING_JOBS = 2;
 const PORT = Number(process.env.PORT || 8789);
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.ttf': 'font/ttf',
-  '.woff2': 'font/woff2',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.pdf': 'application/pdf',
-  '.zip': 'application/zip',
-};
-
 const jobs = new Map();
-const gzipAsync = promisify(gzip);
 const startedAt = Date.now();
 const jobAborts = new Map();
-
-/** 服务只绑 127.0.0.1，Host 不是本机就是 DNS rebinding；Origin 存在时必须同源。 */
-const ALLOWED_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
-function blockedRequest(req) {
-  const rawHost = String(req.headers.host || '');
-  const hostname = rawHost.startsWith('[')
-    ? rawHost.slice(0, rawHost.indexOf(']') + 1)
-    : rawHost.split(':')[0].toLowerCase();
-  if (!ALLOWED_HOSTS.has(hostname)) return '只接受本机地址访问';
-  const origin = req.headers.origin;
-  if (origin) {
-    try {
-      if (!ALLOWED_HOSTS.has(new URL(origin).hostname.toLowerCase())) return '来源不是本机';
-    } catch {
-      return '来源不合法';
-    }
-  }
-  const site = req.headers['sec-fetch-site'];
-  if (site && site !== 'same-origin' && site !== 'none') return '来源不是本机';
-  return null;
-}
-
-function send(res, status, body, type = 'application/json; charset=utf-8') {
-  res.writeHead(status, {
-    'content-type': type,
-    'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff',
-    'referrer-policy': 'same-origin',
-  });
-  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
-}
-
-async function readJSON(req, limit = 2 * 1024 * 1024) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) throw new Error('请求体太大');
-    chunks.push(chunk);
-  }
-  if (chunks.length === 0) return {};
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-}
 
 function tooManyRunning(res) {
   if (runningJobs.size < MAX_RUNNING_JOBS) return false;
@@ -147,54 +85,6 @@ function spawnJob(job, run) {
   runningJobs.add(job.id);
   spawnClaimed(job, run);
   return true;
-}
-
-function safeJoin(base, target) {
-  const p = path.resolve(base, target);
-  const rel = path.relative(base, p);
-  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? p : rel === '' ? p : null;
-}
-
-async function serveFile(req, res, filePath) {
-  try {
-    const info = await stat(filePath);
-    if (!info.isFile()) return send(res, 404, { error: 'not found' });
-    const ext = path.extname(filePath).toLowerCase();
-    const type = MIME[ext] || 'application/octet-stream';
-    const body = await readFile(filePath);
-    const compressible = ['.html', '.css', '.js', '.json'].includes(ext);
-    const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
-    const cache =
-      ext === '.ttf' || ext === '.png'
-        ? 'public, max-age=604800, stale-while-revalidate=86400'
-        : ext === '.css' || ext === '.js'
-          ? 'no-cache'
-          : 'no-store';
-    const willGzip = compressible && acceptsGzip && body.length > 1024;
-    const etag = `W/"${info.size}-${Math.floor(info.mtimeMs || 0)}${willGzip ? '-gz' : ''}"`;
-    const headers = {
-      'content-type': type,
-      'cache-control': cache,
-      etag,
-      'x-content-type-options': 'nosniff',
-      'referrer-policy': 'same-origin',
-      vary: 'Accept-Encoding',
-    };
-    if (req.headers['if-none-match'] === etag) {
-      res.writeHead(304, headers);
-      return res.end();
-    }
-    if (willGzip) {
-      const packed = await gzipAsync(body);
-      headers['content-encoding'] = 'gzip';
-      res.writeHead(200, headers);
-      return res.end(packed);
-    }
-    res.writeHead(200, headers);
-    return res.end(body);
-  } catch {
-    send(res, 404, { error: 'not found' });
-  }
 }
 
 const books = [
@@ -344,27 +234,6 @@ function resolveBookChapters(body) {
   return { error: '缺少 bookId 或 jobId', code: 400 };
 }
 
-function sendZipBuffer(res, filename, buf, extraHeaders = {}) {
-  res.writeHead(200, {
-    'content-type': 'application/zip',
-    'content-disposition': `attachment; filename="${filename}"`,
-    'cache-control': 'no-store',
-    ...extraHeaders,
-  });
-  res.end(buf);
-}
-
-function sendZip(res, filename, zip) {
-  return zip.generateAsync({ type: 'nodebuffer' }).then((buf) => sendZipBuffer(res, filename, buf));
-}
-
-/** 把 out/ 里现成的几个文件打成 zip 直接下载。 */
-async function sendStaticZip(res, filename, files) {
-  const zip = new JSZip();
-  for (const [name, p] of files) zip.file(name, await readFile(p));
-  await sendZip(res, filename, zip);
-}
-
 async function snapshotJob(job, reason = 'edit') {
   await mkdir(snapshotsDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -474,7 +343,7 @@ async function assembleBook(book, cfg) {
   const sections = [];
   const claims = [];
   const warnings = [];
-  book.stats = { calls: 0, input: 0, output: 0 };
+  book.stats = { calls: 0, http: 0, input: 0, output: 0 };
   let closing = null;
 
   for (let i = 0; i < book.chapters.length; i += 1) {
@@ -503,6 +372,7 @@ async function assembleBook(book, cfg) {
 
     if (job.stats) {
       book.stats.calls += job.stats.calls || 0;
+      book.stats.http += job.stats.http || 0;
       book.stats.input += job.stats.input || 0;
       book.stats.output += job.stats.output || 0;
     }
@@ -669,118 +539,6 @@ async function runBook(book) {
   }
 }
 
-function decodeEntities(value) {
-  return String(value || '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
-}
-
-function isPrivateIp(v) {
-  const host = String(v || '').replace(/^\[|\]$/g, '').toLowerCase();
-  if (!host) return true;
-  if (host === 'localhost' || host === '::' || host === '::1' || host === '0.0.0.0') return true;
-  if (/\.local$|\.internal$|^metadata\./.test(host)) return true;
-  const mapped = host.startsWith('::ffff:') ? host.slice(7) : host;
-  if (mapped.includes(':')) {
-    const h = mapped.replace(/[^0-9a-f:.]/g, '');
-    if (h === '' || h === '::' || h === '::1' || h === '0:0:0:0:0:0:0:1') return true;
-    if (/^f[cd][0-9a-f]{2}:/i.test(h) || /^fe[89ab][0-9a-f]:/i.test(h)) return true; // ULA / link-local
-    return false;
-  }
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(mapped)) {
-    const [a, b] = mapped.split('.').map(Number);
-    if ([a, b].some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    if (a === 198 && (b === 18 || b === 19)) return true;
-    if (a === 192 && b === 0) return true;
-    return false;
-  }
-  return false;
-}
-
-function isPrivateHost(hostname) {
-  return isPrivateIp(hostname);
-}
-
-/** 域名先解析成 IP 再判，挡住解析到内网的域名和 DNS rebinding。 */
-async function assertPublicHost(hostname) {
-  if (isPrivateIp(hostname)) throw new Error('不抓取本机或内网地址');
-  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) && !hostname.includes(':')) {
-    let records;
-    try {
-      records = await dns.lookup(hostname, { all: true, verbatim: true });
-    } catch {
-      throw new Error('域名解析失败');
-    }
-    if (records.length === 0) throw new Error('域名解析失败');
-    if (records.some((r) => isPrivateIp(r.address))) throw new Error('不抓取解析到内网地址的域名');
-  }
-}
-
-/** 抓网页：手动跟随跳转，每一跳都重新校验，避免 302 跳进内网。 */
-async function safeFetch(rawUrl, maxHops = 4) {
-  let target;
-  try {
-    target = new URL(String(rawUrl || '').trim());
-  } catch {
-    throw new Error('链接格式不对');
-  }
-  for (let hop = 0; hop < maxHops; hop += 1) {
-    if (!['http:', 'https:'].includes(target.protocol)) throw new Error('只支持 http/https 链接');
-    await assertPublicHost(target.hostname);
-    const res = await fetch(target, {
-      redirect: 'manual',
-      headers: {
-        'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36',
-        'accept-language': 'zh-CN,zh;q=0.9,en;q=0.7',
-        accept: 'text/html,application/xhtml+xml',
-      },
-      signal: AbortSignal.timeout(20000),
-    });
-    if (res.status >= 300 && res.status < 400) {
-      const location = res.headers.get('location');
-      if (!location) throw new Error(`抓取失败：HTTP ${res.status}`);
-      target = new URL(location, target);
-      continue;
-    }
-    return { res, target };
-  }
-  throw new Error('链接跳转次数太多');
-}
-
-async function fetchUrlText(rawUrl) {
-  const { res, target } = await safeFetch(rawUrl);
-  if (!res.ok) throw new Error(`抓取失败：HTTP ${res.status}`);
-  const type = String(res.headers.get('content-type') || '');
-  if (!/html|xml|text/i.test(type)) throw new Error('这个链接不是网页正文');
-  const buffer = Buffer.from(await res.arrayBuffer());
-  if (buffer.length > 2_500_000) throw new Error('页面太大，换一个更精简的来源');
-  const html = buffer.toString('utf8');
-  const title = decodeEntities((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '').trim();
-  const text = decodeEntities(html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
-    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
-    .replace(/<[^>]+>/g, '\n'))
-    .replace(/[ \t\f\v]+/g, ' ')
-    .replace(/\n{2,}/g, '\n')
-    .trim()
-    .slice(0, 18000);
-  if (text.length < 80) throw new Error('页面正文太少，可能是动态加载');
-  return { title: title || target.hostname, text, url: target.href };
-}
-
 async function listGeneratedFiles() {
   try {
     const files = await readdir(outDir);
@@ -902,7 +660,7 @@ async function runTopicResearch(job, signal) {
     job.status = 'running';
     job.error = null;
     job.stage = '调研主题';
-    job.stats = job.stats || { calls: 0, input: 0, output: 0 };
+    job.stats = job.stats || { calls: 0, http: 0, input: 0, output: 0 };
     job.log = job.log || [];
     pushJobLog(job, `开始调研：${job.topic}`);
     await saveJob(job);
@@ -940,7 +698,7 @@ async function runTopicOutline(job, { note = '', sectionCount = 0 } = {}, signal
     job.status = 'running';
     job.error = null;
     job.stage = '规划视觉提纲';
-    job.stats = job.stats || { calls: 0, input: 0, output: 0 };
+    job.stats = job.stats || { calls: 0, http: 0, input: 0, output: 0 };
     pushJobLog(job, `开始规划 ${Number(sectionCount) || job.sectionCount || 8} 节视觉提纲`);
     await saveJob(job);
     const cfg = await resolveModelConfig({ sessionId: `ses_${job.id}` });
@@ -1018,7 +776,7 @@ async function runTopicTrajectory(job, { sectionCount = 0 } = {}, signal) {
     job.status = 'running';
     job.error = null;
     job.stage = '规划长图轨迹';
-    job.stats = job.stats || { calls: 0, input: 0, output: 0 };
+    job.stats = job.stats || { calls: 0, http: 0, input: 0, output: 0 };
     pushJobLog(job, `开始规划 ${job.trajectoryStopCount ? `${job.trajectoryStopCount} 站` : '自动站数'}的长图轨迹`);
     await saveJob(job);
     const cfg = await resolveModelConfig({ sessionId: `ses_${job.id}` });
@@ -1107,7 +865,7 @@ async function runJob(job, signal) {
     const saved = await loadConfig();
     job.style = job.style || saved.figureStyle || 'standard';
     if (!cfg.apiKey && cfg.provider !== 'ollama') throw new Error('还没有填 API key');
-    job.stats = job.stats || { calls: 0, input: 0, output: 0 };
+    job.stats = job.stats || { calls: 0, http: 0, input: 0, output: 0 };
     const model = createJobModel(job, cfg, signal);
     const reviewer = await createVisualReviewer(job, cfg, signal);
     push(`使用 ${cfg.model}`);
@@ -1958,7 +1716,7 @@ const server = http.createServer(async (req, res) => {
         stage: '调研主题',
         figures: [],
         config: {},
-        stats: { calls: 0, input: 0, output: 0 },
+        stats: { calls: 0, http: 0, input: 0, output: 0 },
         created: Date.now(),
         log: [],
       };
@@ -2503,6 +2261,7 @@ const server = http.createServer(async (req, res) => {
         review: job.review || null,
         claims: job.claims || [],
         calls: job.calls || 0,
+        http: job.stats?.http || 0,
         stage: job.stage || '',
         progress: job.progress || null,
         truncated: Boolean(job.truncated),
@@ -2593,10 +2352,31 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/api/backup' && req.method === 'GET') {
       const cfg = await loadConfig();
+      const redact = url.searchParams.get('redact') === '1';
+      const scrub = (value) => {
+        if (!value || typeof value !== 'object') return value;
+        const clone = JSON.parse(JSON.stringify(value));
+        const kill = (node) => {
+          if (!node || typeof node !== 'object') return;
+          if (Array.isArray(node)) { node.forEach(kill); return; }
+          for (const key of Object.keys(node)) {
+            if (key === 'apiKey' || key === 'secretKey' || key === 'accessKey' || key === 'folioToken' || key === 'token') {
+              if (typeof node[key] === 'string' && node[key]) node[key] = '';
+            } else {
+              kill(node[key]);
+            }
+          }
+        };
+        kill(clone);
+        return clone;
+      };
+      const outConfig = redact ? scrub(cfg) : cfg;
+      const outJobs = redact ? [...jobs.values()].map(scrub) : [...jobs.values()];
       const payload = {
         version: 1,
+        redacted: redact,
         exportedAt: new Date().toISOString(),
-        config: cfg,
+        config: outConfig,
         library: [...bookStore.values()]
           .sort((a, b) => (b.created || 0) - (a.created || 0))
           .map((b) => ({
@@ -2614,12 +2394,12 @@ const server = http.createServer(async (req, res) => {
             stats: b.stats || null,
             chapterJobs: (b.chapters || []).map((c) => ({ id: c.jobId, title: c.title, status: c.status, stats: jobs.get(c.jobId)?.stats || null })),
           })),
-        jobs: [...jobs.values()],
-        books: [...bookStore.values()],
+        jobs: outJobs,
+        books: redact ? [...bookStore.values()].map(scrub) : [...bookStore.values()],
       };
       res.writeHead(200, {
         'content-type': 'application/json; charset=utf-8',
-        'content-disposition': 'attachment; filename="illustrated-book-backup.json"',
+        'content-disposition': `attachment; filename="illustrated-book-backup${redact ? '-redacted' : ''}.json"`,
         'cache-control': 'no-store',
       });
       return res.end(JSON.stringify(payload, null, 2));

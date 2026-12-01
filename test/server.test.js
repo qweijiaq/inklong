@@ -149,3 +149,39 @@ test('轨迹编辑不再把 24 站截成 20 站', async (t) => {
   const saved = JSON.parse(await readFile(path.join(app.dataDir, 'jobs', 'traj0002.json'), 'utf8'));
   assert.equal(saved.trajectory.stops.length, 24);
 });
+
+test('跨源 Origin 与异常 Host 被拒', async (t) => {
+  const app = await boot();
+  t.after(() => app.child.kill());
+  const { status, body } = await call(app.base, '/api/state', { headers: { Origin: 'http://evil.example.com' } });
+  assert.equal(status, 403);
+  assert.match(body.error, /本机/);
+  const http = await import('node:http');
+  const code = await new Promise((resolve, reject) => {
+    const req = http.request(app.base + '/api/state', { headers: { Host: 'evil.example.com' } }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(code, 403);
+});
+
+test('脱敏备份不含任何密钥，完整备份保留', async (t) => {
+  const app = await boot(async (dataDir) => {
+    await writeFile(path.join(dataDir, 'config.json'), JSON.stringify({
+      provider: 'deepseek', model: 'm', apiKey: 'sk-secret-123',
+      folioToken: 'folio-secret', qiniu: { accessKey: 'ak', secretKey: 'sk-secret-456' },
+    }), 'utf8');
+  });
+  t.after(() => app.child.kill());
+  const safe = await fetch(`${app.base}/api/backup?redact=1`);
+  assert.equal(safe.status, 200);
+  const text = await safe.text();
+  assert.ok(!text.includes('sk-secret-123'), '脱敏后不能出现 apiKey');
+  assert.ok(!text.includes('sk-secret-456'), '脱敏后不能出现七牛 SecretKey');
+  assert.ok(!text.includes('folio-secret'), '脱敏后不能出现 folio token');
+  const full = await fetch(`${app.base}/api/backup`);
+  assert.ok((await full.text()).includes('sk-secret-123'), '完整备份应保留 key');
+});

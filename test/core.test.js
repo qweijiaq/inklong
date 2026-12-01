@@ -19,7 +19,7 @@ import { renderFlow } from '../src/figures/flow.js';
 import { renderCompare } from '../src/figures/compare.js';
 import { renderQuantity } from '../src/figures/quantity.js';
 import { renderMindMap } from '../src/figures/mind-map.js';
-import { figureQualityIssues, figureVarietyWarnings } from '../src/pipeline/validate.js';
+import { figureQualityIssues, figureVarietyWarnings, lintFigure } from '../src/pipeline/validate.js';
 import { renderArchitecture } from '../src/figures/architecture.js';
 import { renderSequence } from '../src/figures/sequence.js';
 import { renderStateMachine } from '../src/figures/state-machine.js';
@@ -29,6 +29,9 @@ import { composeDocument, docFromPages } from '../src/pipeline/document.js';
 import { renderWebDoc } from '../src/webdoc.js';
 import { renderTrajectory } from '../src/trajectory.js';
 import { sanitizeSvg, sanitizeJobVisuals } from '../src/sanitize.js';
+import { relaxFigure } from '../src/layout.js';
+import { reviewFigureVisual } from '../src/pipeline/stages.js';
+import { createModel } from '../src/llm.js';
 import { buildXhsPlan } from '../src/xhs.js';
 import { normalizeTrajectory, planTrajectory } from '../src/pipeline/stages.js';
 import { checkTrajectory } from '../src/trajectory-check.js';
@@ -887,4 +890,91 @@ test('tokens 不缺 lineStrong，渲染不再输出 stroke="undefined"', () => {
   assert.ok(tokens.lineStrong, 'tokens.lineStrong 应存在');
   const out = renderTimeline({ items: [{ label: '甲' }, { label: '乙' }] });
   assert.ok(!out.svg.includes('undefined'));
+});
+
+test('relaxFigure：分级自救且不改动原对象', () => {
+  const mk = () => ({
+    type: 'concept-map',
+    nodes: Array.from({ length: 12 }, (_, i) => ({ id: `n${i}`, label: `非常非常非常长的标签${i}` })),
+    edges: [{ from: 'n0', to: 'n11', emphasis: true, label: '关键传导路径' }],
+  });
+  const original = mk();
+  const frozen = JSON.stringify(original);
+  const a1 = relaxFigure(original, 1);
+  assert.ok(a1 && a1 !== original);
+  assert.ok(a1.nodes.every((n) => n.label.length <= 9), 'attempt1 应截短超长标签');
+  assert.equal(a1.edges[0].label.length, 4, '边注截到 4 字');
+  assert.equal(JSON.stringify(original), frozen, '不能改原对象');
+  const a2 = relaxFigure(a1, 2);
+  assert.equal(a2.nodes.length, 10, 'attempt2 裁到 10 个节点');
+  assert.ok(a2.nodes.some((n) => n.id === 'n0') && a2.nodes.some((n) => n.id === 'n11'), '首尾与 emphasis 端点必须保留');
+  assert.equal(relaxFigure(a2, 3), null, 'attempt>=3 返回 null');
+  const small = { type: 'flow', steps: [{ label: '短' }, { label: '也短' }] };
+  assert.equal(relaxFigure(small, 1), null, '无可放宽内容返回 null');
+});
+
+test('normalizeFigure：venn/swimlane/nested 归一化与拦截', () => {
+  assert.equal(normalizeFigure({ type: 'venn', sets: [{ label: '甲' }] }), null, 'venn 少于 2 组要拦');
+  const venn = normalizeFigure({
+    type: 'venn',
+    sets: [{ label: '甲', items: ['a', 'b'] }, { label: '乙', items: ['c'] }],
+    overlaps: [{ between: [0, 1, 5], label: '交集' }, { between: [0], label: '无效' }],
+  });
+  assert.equal(venn.overlaps.length, 1, 'between 少于 2 个有效下标的交集要过滤');
+  assert.deepEqual(venn.overlaps[0].between, [0, 1], '越界下标要剔除');
+  assert.equal(normalizeFigure({ type: 'swimlane', lanes: [
+    { label: 'A', steps: [{ text: '1' }] }, { label: 'B', steps: [{ text: '2' }] },
+    { label: 'C', steps: [{ text: '3' }] }, { label: 'D', steps: [{ text: '4' }] },
+    { label: 'E', steps: [{ text: '5' }] }] }), null, 'swimlane 超过 4 道要拦');
+  assert.equal(normalizeFigure({ type: 'nested', layers: [{ label: '外' }, { label: '中' }] }), null, 'nested 少于 3 层要拦');
+  const nested = normalizeFigure({ type: 'nested', layers: [
+    { label: '外层' }, { label: '中层' }, { label: '核心', note: '重点' }] });
+  assert.equal(nested.layers.length, 3);
+});
+
+test('lintFigure：新图型硬规则', () => {
+  const block = { claim: '主张', visual: '任务' };
+  assert.ok(lintFigure({ type: 'nested', layers: [{ label: '外' }, { label: '中' }, { label: '内' }] }, block).length > 0, 'nested 缺 focus 要报');
+  assert.deepEqual(lintFigure({ type: 'nested', layers: [{ label: '外' }, { label: '中' }, { label: '内' }], focus: '内' }, block), []);
+  assert.ok(lintFigure({ type: 'swimlane', lanes: [
+    { label: 'A', steps: Array.from({ length: 13 }, (_, i) => ({ text: `步${i}` })) },
+    { label: 'B', steps: [{ text: 'x' }] }] }, block).length > 0, 'swimlane 超 12 步要报');
+});
+
+test('reviewFigureVisual：审稿输出坏掉时不冤枉图', async () => {
+  const broken = { complete: async () => '抱歉我看不了这张图' };
+  assert.deepEqual(await reviewFigureVisual(broken, { claim: 'x' }, 'data:image/png;base64,AAA'), { ok: true, issues: [] });
+  const rejecter = { complete: async () => '{"ok":false,"issues":["右上角文字重叠","重点不突出"]}' };
+  const v = await reviewFigureVisual(rejecter, { claim: 'x' }, 'data:image/png;base64,AAA');
+  assert.equal(v.ok, false);
+  assert.equal(v.issues.length, 2);
+});
+
+test('llm：截断自动加大预算重试、取消即时中断', async () => {
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  try {
+    globalThis.fetch = async (url, opts) => {
+      calls.push(JSON.parse(opts.body));
+      const budget = calls.length;
+      const truncated = calls.length === 1;
+      return {
+        ok: true,
+        text: async () => JSON.stringify({
+          stop_reason: truncated ? 'max_tokens' : 'end_turn',
+          content: [{ type: 'text', text: truncated ? '半截' : '完整结果' }],
+          usage: { input_tokens: 10, output_tokens: budget * 100 },
+        }),
+      };
+    };
+    const model = createModel({ protocol: 'anthropic', baseUrl: 'http://x', apiKey: 'k', model: 'm' });
+    assert.equal(await model.complete({ system: 's', prompt: 'p' }), '完整结果');
+    assert.equal(calls.length, 2, '截断后应重试一次');
+    assert.equal(calls[1].max_tokens, 16384, '重试预算翻倍');
+    const ac = new AbortController();
+    ac.abort();
+    await assert.rejects(model.complete({ system: 's', prompt: 'p', signal: ac.signal }), /已取消/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
