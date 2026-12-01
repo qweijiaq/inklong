@@ -28,6 +28,7 @@ import { researchTopic, planTopicOutline } from '../src/pipeline/stages.js';
 import { composeDocument, docFromPages } from '../src/pipeline/document.js';
 import { renderWebDoc } from '../src/webdoc.js';
 import { renderTrajectory } from '../src/trajectory.js';
+import { sanitizeSvg, sanitizeJobVisuals } from '../src/sanitize.js';
 import { buildXhsPlan } from '../src/xhs.js';
 import { normalizeTrajectory, planTrajectory } from '../src/pipeline/stages.js';
 import { checkTrajectory } from '../src/trajectory-check.js';
@@ -857,4 +858,33 @@ test('页面渲染兜底：人物轨迹不输出代码块', () => {
   const html = renderTrajectory({ genre: 'person', title: '人物', stops });
   assert.ok(!html.includes('traj-code'));
   assert.ok(!html.includes('int main'));
+});
+
+test('SVG 净化：去掉脚本、事件属性与危险 URI，保留 foreignObject', () => {
+  const dirty = '<svg onload="alert(1)"><script>alert(2)</script>'
+    + '<a href="javascript:evil()">x</a>'
+    + '<foreignObject><div onclick="bad()">ok</div></foreignObject></svg>';
+  const clean = sanitizeSvg(dirty);
+  assert.ok(!/onload/i.test(clean));
+  assert.ok(!/onclick/i.test(clean));
+  assert.ok(!/<script/i.test(clean));
+  assert.ok(!/javascript:/i.test(clean));
+  assert.ok(/foreignObject/.test(clean));
+});
+
+test('任务视觉数据净化能就地清洗 figures/trajectory 的 svg', () => {
+  const job = {
+    figures: [{ type: 'infographic', svg: '<svg onload="x"><g/></svg>' }],
+    trajectory: { figures: [{ svg: '<svg><script>y</script></svg>' }] },
+  };
+  assert.equal(sanitizeJobVisuals(job), true);
+  assert.ok(!/onload/.test(job.figures[0].svg));
+  assert.ok(!/<script/.test(job.trajectory.figures[0].svg));
+  assert.equal(sanitizeJobVisuals(job), false);
+});
+
+test('tokens 不缺 lineStrong，渲染不再输出 stroke="undefined"', () => {
+  assert.ok(tokens.lineStrong, 'tokens.lineStrong 应存在');
+  const out = renderTimeline({ items: [{ label: '甲' }, { label: '乙' }] });
+  assert.ok(!out.svg.includes('undefined'));
 });

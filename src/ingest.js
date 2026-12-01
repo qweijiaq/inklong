@@ -9,6 +9,10 @@ function clean(text) {
     .trim();
 }
 
+const MAX_PDF_PAGES = 600;
+const MAX_EPUB_ENTRIES = 800;
+const MAX_EPUB_BYTES = 40 * 1024 * 1024;
+
 export async function pdfToText(buffer) {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const doc = await pdfjs.getDocument({
@@ -18,7 +22,11 @@ export async function pdfToText(buffer) {
     useSystemFonts: true,
   }).promise;
   const pages = [];
-  for (let i = 1; i <= doc.numPages; i += 1) {
+  const total = Math.min(doc.numPages, MAX_PDF_PAGES);
+  if (doc.numPages > MAX_PDF_PAGES) {
+    pages.push(`（原书 ${doc.numPages} 页，只解析了前 ${MAX_PDF_PAGES} 页）`);
+  }
+  for (let i = 1; i <= total; i += 1) {
     const page = await doc.getPage(i);
     const content = await page.getTextContent();
     pages.push(content.items.map((it) => it.str || '').join(''));
@@ -66,10 +74,30 @@ export async function epubToText(buffer) {
   }
 
   const parts = [];
+  let unzipped = 0;
+  let chars = 0;
+  let scanned = 0;
   for (const path of order) {
     const file = zip.file(path);
     if (!file) continue;
-    parts.push(stripHtml(await file.async('string')));
+    if (scanned >= MAX_EPUB_ENTRIES) {
+      parts.push(`（章节文件过多，只解析了前 ${MAX_EPUB_ENTRIES} 个）`);
+      break;
+    }
+    scanned += 1;
+    // zip 炸弹防护：先查声明的解压体积，再防虚报逐块累计
+    const declared = Number(file._data?.uncompressedSize) || 0;
+    unzipped += declared;
+    if (unzipped > MAX_EPUB_BYTES) throw new Error('EPUB 解压后内容过大，拒绝解析');
+    const html = await file.async('string');
+    if (html.length > declared + 1024) {
+      unzipped += html.length - declared;
+      if (unzipped > MAX_EPUB_BYTES) throw new Error('EPUB 解压后内容过大，拒绝解析');
+    }
+    const text = stripHtml(html);
+    parts.push(text);
+    chars += text.length;
+    if (chars > 4_000_000) break;
   }
   return clean(parts.join('\n\n'));
 }

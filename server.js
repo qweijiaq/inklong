@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import http from 'node:http';
+import dns from 'node:dns/promises';
 import { readFile, writeFile, stat, mkdir, readdir, rename, copyFile, rm, open } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -26,8 +27,9 @@ import { checkTrajectory } from './src/trajectory-check.js';
 import { renderTrajectoryOg } from './src/og.js';
 import { testQiniu, publishTrajectory, normalizeQiniu, qiniuReady } from './src/qiniu.js';
 import { hydrateInfographic } from './src/figures/infographic.js';
+import { sanitizeFigure, sanitizeJobVisuals } from './src/sanitize.js';
 import { lintFigure, autoFixFigure, figureQualityIssues, figureVarietyWarnings } from './src/pipeline/validate.js';
-import { renderFigure } from './src/book.js';
+import { renderFigure } from './src/figures/index.js';
 import { checkOcclusion } from './src/layout.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
@@ -70,6 +72,28 @@ const MIME = {
 const jobs = new Map();
 const gzipAsync = promisify(gzip);
 const startedAt = Date.now();
+const jobAborts = new Map();
+
+/** 服务只绑 127.0.0.1，Host 不是本机就是 DNS rebinding；Origin 存在时必须同源。 */
+const ALLOWED_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+function blockedRequest(req) {
+  const rawHost = String(req.headers.host || '');
+  const hostname = rawHost.startsWith('[')
+    ? rawHost.slice(0, rawHost.indexOf(']') + 1)
+    : rawHost.split(':')[0].toLowerCase();
+  if (!ALLOWED_HOSTS.has(hostname)) return '只接受本机地址访问';
+  const origin = req.headers.origin;
+  if (origin) {
+    try {
+      if (!ALLOWED_HOSTS.has(new URL(origin).hostname.toLowerCase())) return '来源不是本机';
+    } catch {
+      return '来源不合法';
+    }
+  }
+  const site = req.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin' && site !== 'none') return '来源不是本机';
+  return null;
+}
 
 function send(res, status, body, type = 'application/json; charset=utf-8') {
   res.writeHead(status, {
@@ -98,6 +122,30 @@ function tooManyRunning(res) {
   send(res, 429, {
     error: `已经有 ${runningJobs.size} 个任务在跑，等其中一篇结束再开新的，免得一起撞上模型限流`,
   });
+  return true;
+}
+
+/** 已占坑的任务真正启动：绑定取消信号，兜住一切 rejection。 */
+function spawnClaimed(job, run) {
+  const abort = new AbortController();
+  jobAborts.set(job.id, abort);
+  Promise.resolve()
+    .then(() => run(job, abort.signal))
+    .catch((err) => {
+      console.error(`任务 ${job.id} 后台异常：`, err);
+      job.status = 'error';
+      job.error = err.message;
+      job.stage = '失败';
+      saveJob(job).catch(() => {});
+    })
+    .finally(() => jobAborts.delete(job.id));
+}
+
+/** 检查 + 同步占位 + 绑定取消 + 兜住一切 rejection。占不到坑位返回 false。 */
+function spawnJob(job, run) {
+  if (runningJobs.has(job.id) || runningJobs.size >= MAX_RUNNING_JOBS) return false;
+  runningJobs.add(job.id);
+  spawnClaimed(job, run);
   return true;
 }
 
@@ -173,7 +221,9 @@ async function cached(key, producer, valid = () => true) {
   const value = await producer();
   if (valid(value)) {
     await mkdir(cacheDir, { recursive: true });
-    await writeFile(file, JSON.stringify(value), 'utf8');
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile(tmp, JSON.stringify(value), 'utf8');
+    await rename(tmp, file);
   }
   return value;
 }
@@ -243,6 +293,7 @@ async function loadJobs() {
           job.log = [...(job.log || []), '服务重启，任务中断，可点「从断点继续」'];
           await saveJob(job);
         }
+        if (sanitizeJobVisuals(job)) await saveJob(job); // 旧任务里的未净化 SVG 一次性洗掉
         jobs.set(job.id, job);
       } catch {
         /* 跳过坏文件 */
@@ -271,6 +322,47 @@ async function ttfFontPath() {
     await copyFile(path.join(root, 'src', 'fonts', 'LXGWWenKai-Regular.ttf'), fontOut).catch(() => {});
   }
   return fontOut;
+}
+
+/** 导出端点共用：按 bookId 或 jobId 解析出 { book, chapters, name }。 */
+function resolveBookChapters(body) {
+  const bookId = String(body.bookId || '').replace(/[^a-z0-9]/g, '');
+  const jobId = String(body.jobId || '').replace(/[^a-z0-9]/g, '');
+  if (bookId) {
+    const book = bookStore.get(bookId);
+    if (!book) return { error: '没有这个合集', code: 404 };
+    const chapters = book.chapters
+      .map((ch) => ({ title: ch.title, job: jobs.get(ch.jobId) }))
+      .filter((ch) => ch.job && ch.job.status === 'done');
+    return { book, chapters, name: bookId };
+  }
+  if (jobId) {
+    const job = jobs.get(jobId);
+    if (!job || job.status !== 'done') return { error: '这一篇还没生成好', code: 404 };
+    return { book: { title: job.title, summary: '', created: job.created }, chapters: [{ title: job.title, job }], name: jobId };
+  }
+  return { error: '缺少 bookId 或 jobId', code: 400 };
+}
+
+function sendZipBuffer(res, filename, buf, extraHeaders = {}) {
+  res.writeHead(200, {
+    'content-type': 'application/zip',
+    'content-disposition': `attachment; filename="${filename}"`,
+    'cache-control': 'no-store',
+    ...extraHeaders,
+  });
+  res.end(buf);
+}
+
+function sendZip(res, filename, zip) {
+  return zip.generateAsync({ type: 'nodebuffer' }).then((buf) => sendZipBuffer(res, filename, buf));
+}
+
+/** 把 out/ 里现成的几个文件打成 zip 直接下载。 */
+async function sendStaticZip(res, filename, files) {
+  const zip = new JSZip();
+  for (const [name, p] of files) zip.file(name, await readFile(p));
+  await sendZip(res, filename, zip);
 }
 
 async function snapshotJob(job, reason = 'edit') {
@@ -519,7 +611,14 @@ async function runBook(book) {
       };
       jobs.set(jobId, job);
       await saveJob(job);
-      await runJob(job);
+      runningJobs.add(jobId);
+      const chapterAbort = new AbortController();
+      jobAborts.set(jobId, chapterAbort);
+      try {
+        await runJob(job, chapterAbort.signal);
+      } finally {
+        jobAborts.delete(jobId);
+      }
 
       if (book.cancelRequested) throw new Error('已取消');
 
@@ -582,21 +681,50 @@ function decodeEntities(value) {
     .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
 }
 
-function isPrivateHost(hostname) {
-  const host = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+function isPrivateIp(v) {
+  const host = String(v || '').replace(/^\[|\]$/g, '').toLowerCase();
   if (!host) return true;
   if (host === 'localhost' || host === '::' || host === '::1' || host === '0.0.0.0') return true;
   if (/\.local$|\.internal$|^metadata\./.test(host)) return true;
-  const v4 = host.startsWith('::ffff:') ? host.slice(7) : host;
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v4)) {
-    const [a, b] = v4.split('.').map(Number);
+  const mapped = host.startsWith('::ffff:') ? host.slice(7) : host;
+  if (mapped.includes(':')) {
+    const h = mapped.replace(/[^0-9a-f:.]/g, '');
+    if (h === '' || h === '::' || h === '::1' || h === '0:0:0:0:0:0:0:1') return true;
+    if (/^f[cd][0-9a-f]{2}:/i.test(h) || /^fe[89ab][0-9a-f]:/i.test(h)) return true; // ULA / link-local
+    return false;
+  }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(mapped)) {
+    const [a, b] = mapped.split('.').map(Number);
+    if ([a, b].some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
     if (a === 0 || a === 10 || a === 127) return true;
     if (a === 169 && b === 254) return true;
     if (a === 192 && b === 168) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a === 192 && b === 0) return true;
+    return false;
   }
   return false;
+}
+
+function isPrivateHost(hostname) {
+  return isPrivateIp(hostname);
+}
+
+/** 域名先解析成 IP 再判，挡住解析到内网的域名和 DNS rebinding。 */
+async function assertPublicHost(hostname) {
+  if (isPrivateIp(hostname)) throw new Error('不抓取本机或内网地址');
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) && !hostname.includes(':')) {
+    let records;
+    try {
+      records = await dns.lookup(hostname, { all: true, verbatim: true });
+    } catch {
+      throw new Error('域名解析失败');
+    }
+    if (records.length === 0) throw new Error('域名解析失败');
+    if (records.some((r) => isPrivateIp(r.address))) throw new Error('不抓取解析到内网地址的域名');
+  }
 }
 
 /** 抓网页：手动跟随跳转，每一跳都重新校验，避免 302 跳进内网。 */
@@ -609,7 +737,7 @@ async function safeFetch(rawUrl, maxHops = 4) {
   }
   for (let hop = 0; hop < maxHops; hop += 1) {
     if (!['http:', 'https:'].includes(target.protocol)) throw new Error('只支持 http/https 链接');
-    if (isPrivateHost(target.hostname)) throw new Error('不抓取本机或内网地址');
+    await assertPublicHost(target.hostname);
     const res = await fetch(target, {
       redirect: 'manual',
       headers: {
@@ -708,12 +836,15 @@ async function writeJobBook(job) {
   return doc;
 }
 
-function createJobModel(job, cfg) {
+function createJobModel(job, cfg, signal) {
   const rawModel = createModel({
     ...cfg,
     onUsage: (u) => {
       job.stats.input += u.input || 0;
       job.stats.output += u.output || 0;
+    },
+    onAttempt: () => {
+      job.stats.http = (job.stats.http || 0) + 1;
     },
   });
   return {
@@ -721,7 +852,7 @@ function createJobModel(job, cfg) {
     async complete(args) {
       job.stats.calls += 1;
       job.calls = job.stats.calls;
-      return rawModel.complete(args);
+      return rawModel.complete({ ...args, signal: args.signal ?? signal });
     },
   };
 }
@@ -732,9 +863,7 @@ function pushJobLog(job, msg, limit = 400) {
   if (job.log.length > limit) job.log.splice(0, job.log.length - limit);
 }
 
-async function runTopicResearch(job) {
-  if (runningJobs.has(job.id)) return;
-  runningJobs.add(job.id);
+async function runTopicResearch(job, signal) {
   try {
     job.status = 'running';
     job.error = null;
@@ -745,7 +874,7 @@ async function runTopicResearch(job) {
     await saveJob(job);
     const cfg = await resolveModelConfig({ sessionId: `ses_${job.id}` });
     if (!cfg.apiKey && cfg.provider !== 'ollama') throw new Error('还没有填 API key');
-    const model = createJobModel(job, cfg);
+    const model = createJobModel(job, cfg, signal);
     const brief = await researchTopic(model, {
       topic: job.topic,
       audience: job.audience,
@@ -771,11 +900,9 @@ async function runTopicResearch(job) {
   }
 }
 
-async function runTopicOutline(job, { note = '', sectionCount = 0 } = {}) {
-  if (runningJobs.has(job.id)) return;
-  if (!job.brief) throw new Error('还没有知识简报');
-  runningJobs.add(job.id);
+async function runTopicOutline(job, { note = '', sectionCount = 0 } = {}, signal) {
   try {
+    if (!job.brief) throw new Error('还没有知识简报');
     job.status = 'running';
     job.error = null;
     job.stage = '规划视觉提纲';
@@ -784,7 +911,7 @@ async function runTopicOutline(job, { note = '', sectionCount = 0 } = {}) {
     await saveJob(job);
     const cfg = await resolveModelConfig({ sessionId: `ses_${job.id}` });
     if (!cfg.apiKey && cfg.provider !== 'ollama') throw new Error('还没有填 API key');
-    const model = createJobModel(job, cfg);
+    const model = createJobModel(job, cfg, signal);
     const outline = await planTopicOutline(model, {
       topic: job.topic,
       brief: job.brief,
@@ -851,11 +978,9 @@ async function runTopicOutline(job, { note = '', sectionCount = 0 } = {}) {
   }
 }
 
-async function runTopicTrajectory(job, { sectionCount = 0 } = {}) {
-  if (runningJobs.has(job.id)) return;
-  if (!job.brief) throw new Error('还没有知识简报');
-  runningJobs.add(job.id);
+async function runTopicTrajectory(job, { sectionCount = 0 } = {}, signal) {
   try {
+    if (!job.brief) throw new Error('还没有知识简报');
     job.status = 'running';
     job.error = null;
     job.stage = '规划长图轨迹';
@@ -864,7 +989,7 @@ async function runTopicTrajectory(job, { sectionCount = 0 } = {}) {
     await saveJob(job);
     const cfg = await resolveModelConfig({ sessionId: `ses_${job.id}` });
     if (!cfg.apiKey && cfg.provider !== 'ollama') throw new Error('还没有填 API key');
-    const model = createJobModel(job, cfg);
+    const model = createJobModel(job, cfg, signal);
     const trajectory = await planTrajectory(model, {
       topic: job.topic,
       brief: job.brief,
@@ -924,9 +1049,7 @@ async function runTopicTrajectory(job, { sectionCount = 0 } = {}) {
   }
 }
 
-async function runJob(job) {
-  if (runningJobs.has(job.id)) return;
-  runningJobs.add(job.id);
+async function runJob(job, signal) {
   const push = (msg) => {
     job.log = job.log || [];
     job.log.push(`${new Date().toLocaleTimeString('zh-CN', { hour12: false })} ${msg}`);
@@ -951,21 +1074,7 @@ async function runJob(job) {
     job.style = job.style || saved.figureStyle || 'standard';
     if (!cfg.apiKey && cfg.provider !== 'ollama') throw new Error('还没有填 API key');
     job.stats = job.stats || { calls: 0, input: 0, output: 0 };
-    const rawModel = createModel({
-      ...cfg,
-      onUsage: (u) => {
-        job.stats.input += u.input || 0;
-        job.stats.output += u.output || 0;
-      },
-    });
-    const model = {
-      name: rawModel.name,
-      async complete(args) {
-        job.stats.calls += 1;
-        job.calls = job.stats.calls;
-        return rawModel.complete(args);
-      },
-    };
+    const model = createJobModel(job, cfg, signal);
     push(`使用 ${cfg.model}`);
 
     const { title, text } = job;
@@ -1040,7 +1149,7 @@ async function runJob(job) {
     const usedTypes = new Set((job.figures || []).filter(Boolean).map((f) => f.type));
     const planOne = async (i) => {
       const block = job.script.blocks[i];
-      const key = hashKey('f', cacheScope(cfg), job.style || 'standard', block.visual || '', block.claim || '', job.revFigure || 0);
+      const key = hashKey('f', cacheScope(cfg), job.style || 'standard', block.title || '', block.visual || '', block.claim || '', job.revFigure || 0);
 
       const result = await cached(
         key,
@@ -1048,7 +1157,7 @@ async function runJob(job) {
           const hydrate = async (r) => {
             if (r.figure && r.figure.type === 'infographic') {
               try {
-                r.figure = await hydrateInfographic(r.figure);
+                r.figure = sanitizeFigure(await hydrateInfographic(r.figure));
               } catch (err) {
                 r.figure = null;
                 r.error = `信息图渲染失败：${err.message}`;
@@ -1250,6 +1359,11 @@ async function refreshDocs() {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+
+  if (url.pathname.startsWith('/api/')) {
+    const deny = blockedRequest(req);
+    if (deny) return send(res, 403, { error: deny });
+  }
 
   try {
     if (url.pathname === '/' || url.pathname === '/index.html') {
@@ -1460,6 +1574,9 @@ const server = http.createServer(async (req, res) => {
         return send(res, 400, { error: '这个合集没有在生成' });
       }
       book.cancelRequested = true;
+      for (const [jid, ac] of jobAborts) {
+        if (jid.startsWith(`${book.id}c`)) ac.abort();
+      }
       book.log = book.log || [];
       book.log.push(`${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 收到取消请求，当前篇结束后停止`);
       await saveBook(book);
@@ -1609,25 +1726,9 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/api/export/folio' && req.method === 'POST') {
       const body = await readJSON(req);
-      const bookId = String(body.bookId || '').replace(/[^a-z0-9]/g, '');
-      const jobId = String(body.jobId || '').replace(/[^a-z0-9]/g, '');
-      let book;
-      let chapters;
-
-      if (bookId) {
-        book = bookStore.get(bookId);
-        if (!book) return send(res, 404, { error: '没有这个合集' });
-        chapters = book.chapters
-          .map((ch) => ({ title: ch.title, job: jobs.get(ch.jobId) }))
-          .filter((ch) => ch.job && ch.job.status === 'done');
-      } else if (jobId) {
-        const job = jobs.get(jobId);
-        if (!job || job.status !== 'done') return send(res, 404, { error: '这一篇还没生成好' });
-        book = { title: job.title, summary: '', created: job.created };
-        chapters = [{ title: job.title, job }];
-      } else {
-        return send(res, 400, { error: '缺少 bookId 或 jobId' });
-      }
+      const target = resolveBookChapters(body);
+      if (target.error) return send(res, target.code, { error: target.error });
+      const { book, chapters, name } = target;
       if (chapters.length === 0) return send(res, 400, { error: '没有可导出的篇章' });
 
       try {
@@ -1644,14 +1745,8 @@ const server = http.createServer(async (req, res) => {
             `book-folio.md / chapters-folio/*.md 带 YAML frontmatter，适合导入工具；\n` +
             `*-body.md 不带 frontmatter，适合直接复制粘贴。\n`,
         );
-        const buf = await zip.generateAsync({ type: 'nodebuffer' });
-        const name = bookId || jobId;
-        res.writeHead(200, {
-          'content-type': 'application/zip',
-          'content-disposition': `attachment; filename="${name}-folio-layout.zip"`,
-          'cache-control': 'no-store',
-        });
-        return res.end(buf);
+        await sendZip(res, `${name}-folio-layout.zip`, zip);
+        return undefined;
       } catch (err) {
         return send(res, 500, { error: `导出失败：${err.message}` });
       }
@@ -1659,26 +1754,9 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/api/export/markdown' && req.method === 'POST') {
       const body = await readJSON(req);
-      const bookId = String(body.bookId || '').replace(/[^a-z0-9]/g, '');
-      const jobId = String(body.jobId || '').replace(/[^a-z0-9]/g, '');
-      let book;
-      let chapters;
-
-      if (bookId) {
-        book = bookStore.get(bookId);
-        if (!book) return send(res, 404, { error: '没有这个合集' });
-        chapters = book.chapters
-          .map((ch) => ({ title: ch.title, job: jobs.get(ch.jobId) }))
-          .filter((ch) => ch.job && ch.job.status === 'done');
-      } else if (jobId) {
-        const job = jobs.get(jobId);
-        if (!job || job.status !== 'done') return send(res, 404, { error: '这一篇还没生成好' });
-        book = { title: job.title, summary: '', created: job.created };
-        chapters = [{ title: job.title, job }];
-      } else {
-        return send(res, 400, { error: '缺少 bookId 或 jobId' });
-      }
-
+      const target = resolveBookChapters(body);
+      if (target.error) return send(res, target.code, { error: target.error });
+      const { book, chapters, name } = target;
       if (chapters.length === 0) return send(res, 400, { error: '没有可导出的篇章' });
 
       try {
@@ -1710,14 +1788,8 @@ const server = http.createServer(async (req, res) => {
           'README.txt',
           `图解长文 Markdown 导出\n生成时间：${new Date().toLocaleString('zh-CN', { hour12: false })}\n\n包含：\n- book.md（合集，带 YAML frontmatter、abstract、cover）\n- chapters/*.md（单篇，带 series / seriesOrder，适合按系列发布）\n- images/*（插图）\n- cover.png（1200×630，可上传为博客封面）\n\n${note}\n`,
         );
-        const buf = await zip.generateAsync({ type: 'nodebuffer' });
-        const name = bookId || jobId;
-        res.writeHead(200, {
-          'content-type': 'application/zip',
-          'content-disposition': `attachment; filename="${name}-markdown.zip"`,
-          'cache-control': 'no-store',
-        });
-        return res.end(buf);
+        await sendZip(res, `${name}-markdown.zip`, zip);
+        return undefined;
       } catch (err) {
         return send(res, 500, { error: `导出失败：${err.message}` });
       }
@@ -1733,19 +1805,10 @@ const server = http.createServer(async (req, res) => {
         const zip = new JSZip();
         zip.file(htmlName, await readFile(path.join(outDir, htmlName)));
         zip.file('trajectory.css', await readFile(path.join(outDir, 'trajectory.css')));
-        try {
-          zip.file('LXGWWenKai-subset.woff2', await readFile(path.join(outDir, 'LXGWWenKai-subset.woff2')));
-        } catch {
-          zip.file('LXGWWenKai-subset.woff2', await readFile(path.join(outDir, 'LXGWWenKai-subset.woff2')));
-        }
+        zip.file('LXGWWenKai-subset.woff2', await readFile(path.join(outDir, 'LXGWWenKai-subset.woff2')));
         zip.file('README.txt', `《${job.title || '长图轨迹'}》\n\n直接双击 ${htmlName} 即可阅读。\ntrajectory.css 与字体文件必须和 HTML 放在同一目录。\n\n${job.sections || 0} 站 · ${job.trajectory?.theme || 'terracotta'}\n`);
-        const buf = await zip.generateAsync({ type: 'nodebuffer' });
-        res.writeHead(200, {
-          'content-type': 'application/zip',
-          'content-disposition': `attachment; filename="trajectory-${id}.zip"`,
-          'cache-control': 'no-store',
-        });
-        return res.end(buf);
+        await sendZip(res, `trajectory-${id}.zip`, zip);
+        return undefined;
       } catch {
         return send(res, 404, { error: '导出失败' });
       }
@@ -1765,13 +1828,8 @@ const server = http.createServer(async (req, res) => {
         });
         job.xhs = { cards, count, at: new Date().toISOString() };
         await saveJob(job);
-        res.writeHead(200, {
-          'content-type': 'application/zip',
-          'content-disposition': `attachment; filename="xhs-${id}.zip"`,
-          'cache-control': 'no-store',
-          'x-xhs-cards': String(cards),
-        });
-        return res.end(buffer);
+        sendZipBuffer(res, `xhs-${id}.zip`, buffer, { 'x-xhs-cards': String(cards) });
+        return undefined;
       } catch (err) {
         return send(res, 500, { error: `小红书卡组导出失败：${err.message}` });
       }
@@ -1784,17 +1842,12 @@ const server = http.createServer(async (req, res) => {
         const book = bookStore.get(bookId);
         if (!book || !book.url) return send(res, 404, { error: '这个合集还没生成好' });
         try {
-          const zip = new JSZip();
-          zip.file(`book-${bookId}.html`, await readFile(path.join(outDir, `book-${bookId}.html`)));
-          zip.file('webdoc.css', await readFile(path.join(outDir, 'webdoc.css')));
-          zip.file('LXGWWenKai-subset.woff2', await readFile(path.join(outDir, 'LXGWWenKai-subset.woff2')));
-          const buf = await zip.generateAsync({ type: 'nodebuffer' });
-          res.writeHead(200, {
-            'content-type': 'application/zip',
-            'content-disposition': `attachment; filename="book-${bookId}.zip"`,
-            'cache-control': 'no-store',
-          });
-          return res.end(buf);
+          await sendStaticZip(res, `book-${bookId}.zip`, [
+            [`book-${bookId}.html`, path.join(outDir, `book-${bookId}.html`)],
+            ['webdoc.css', path.join(outDir, 'webdoc.css')],
+            ['LXGWWenKai-subset.woff2', path.join(outDir, 'LXGWWenKai-subset.woff2')],
+          ]);
+          return undefined;
         } catch {
           return send(res, 404, { error: '导出失败' });
         }
@@ -1802,17 +1855,12 @@ const server = http.createServer(async (req, res) => {
       const id = String(body.id || '').replace(/[^a-z0-9]/g, '');
       const htmlName = `generated-${id}-study.html`;
       try {
-        const zip = new JSZip();
-        zip.file(htmlName, await readFile(path.join(outDir, htmlName)));
-        zip.file('webdoc.css', await readFile(path.join(outDir, 'webdoc.css')));
-        zip.file('LXGWWenKai-subset.woff2', await readFile(path.join(outDir, 'LXGWWenKai-subset.woff2')));
-        const buf = await zip.generateAsync({ type: 'nodebuffer' });
-        res.writeHead(200, {
-          'content-type': 'application/zip',
-          'content-disposition': `attachment; filename="book-${id}.zip"`,
-          'cache-control': 'no-store',
-        });
-        return res.end(buf);
+        await sendStaticZip(res, `book-${id}.zip`, [
+          [htmlName, path.join(outDir, htmlName)],
+          ['webdoc.css', path.join(outDir, 'webdoc.css')],
+          ['LXGWWenKai-subset.woff2', path.join(outDir, 'LXGWWenKai-subset.woff2')],
+        ]);
+        return undefined;
       } catch {
         return send(res, 404, { error: '还没有生成好的长文' });
       }
@@ -1846,9 +1894,10 @@ const server = http.createServer(async (req, res) => {
         log: [],
       };
       if (tooManyRunning(res)) return;
+      runningJobs.add(id);
       jobs.set(id, job);
       await saveJob(job);
-      runTopicResearch(job);
+      spawnClaimed(job, runTopicResearch);
       return send(res, 200, { jobId: id, mode: 'topic' });
     }
 
@@ -1858,11 +1907,19 @@ const server = http.createServer(async (req, res) => {
       if (!job) return send(res, 404, { error: '没有这个主题任务' });
       if (job.mode !== 'topic' || !job.brief) return send(res, 400, { error: '还没有知识简报' });
       if (job.status === 'running' || runningJobs.has(job.id)) return send(res, 409, { error: '这个任务还在跑' });
-      const body = await readJSON(req);
+      if (tooManyRunning(res)) return;
+      runningJobs.add(job.id);
+      let body;
+      try {
+        body = await readJSON(req);
+      } catch (err) {
+        runningJobs.delete(job.id);
+        throw err;
+      }
       const sectionCount = Math.max(6, Math.min(MAX_SECTIONS, Number(body.sectionCount) || job.sectionCount || 8));
       job.sectionCount = sectionCount;
       job.cancelRequested = false;
-      runTopicOutline(job, { note: String(body.note || '').slice(0, 300), sectionCount });
+      spawnClaimed(job, (j, s) => runTopicOutline(j, { note: String(body.note || '').slice(0, 300), sectionCount }, s));
       return send(res, 200, { jobId: job.id });
     }
 
@@ -1872,7 +1929,15 @@ const server = http.createServer(async (req, res) => {
       if (!job) return send(res, 404, { error: '没有这个主题任务' });
       if (job.mode !== 'topic' || !job.brief) return send(res, 400, { error: '还没有知识简报' });
       if (job.status === 'running' || runningJobs.has(job.id)) return send(res, 409, { error: '这个任务还在跑' });
-      const body = await readJSON(req);
+      if (tooManyRunning(res)) return;
+      runningJobs.add(job.id);
+      let body;
+      try {
+        body = await readJSON(req);
+      } catch (err) {
+        runningJobs.delete(job.id);
+        throw err;
+      }
       const requested = Number(body.sectionCount);
       const sectionCount = requested === 0 ? 0 : Math.max(6, Math.min(MAX_STOPS, requested || job.trajectoryStopCount || 0));
       const theme = ['terracotta', 'indigo', 'jade', 'crimson'].includes(body.theme)
@@ -1881,7 +1946,7 @@ const server = http.createServer(async (req, res) => {
       job.trajectoryStopCount = sectionCount;
       job.trajectoryTheme = theme;
       job.cancelRequested = false;
-      runTopicTrajectory(job, { sectionCount });
+      spawnClaimed(job, (j, s) => runTopicTrajectory(j, { sectionCount }, s));
       return send(res, 200, { jobId: job.id });
     }
 
@@ -2021,9 +2086,10 @@ const server = http.createServer(async (req, res) => {
         figures: [],
       };
       if (tooManyRunning(res)) return;
+      runningJobs.add(id);
       jobs.set(id, job);
       await saveJob(job);
-      runJob(job);
+      spawnClaimed(job, runJob);
       return send(res, 200, { jobId: id, truncated: job.truncated });
     }
 
@@ -2034,7 +2100,15 @@ const server = http.createServer(async (req, res) => {
       if (job.status !== 'draft' || runningJobs.has(job.id)) {
         return send(res, 409, { error: '这个任务不在等待确认状态' });
       }
-      const body = await readJSON(req);
+      if (tooManyRunning(res)) return;
+      runningJobs.add(job.id);
+      let body;
+      try {
+        body = await readJSON(req);
+      } catch (err) {
+        runningJobs.delete(job.id);
+        throw err;
+      }
       if (Array.isArray(body.blocks) && job.script?.blocks) {
         const current = job.script.blocks;
         const next = [];
@@ -2054,7 +2128,10 @@ const server = http.createServer(async (req, res) => {
           if (!base.visual) base.visual = `用一张图说明「${base.claim || base.title}」`;
           next.push(base);
         }
-        if (next.length === 0) return send(res, 400, { error: '至少保留一个观点' });
+        if (next.length === 0) {
+          runningJobs.delete(job.id);
+          return send(res, 400, { error: '至少保留一个观点' });
+        }
         job.script.blocks = next;
         job.figures = [];
         job.figureLocks = {};
@@ -2064,7 +2141,7 @@ const server = http.createServer(async (req, res) => {
       job.error = null;
       job.stage = '准备画图';
       await saveJob(job);
-      runJob(job);
+      spawnClaimed(job, runJob);
       return send(res, 200, { jobId: job.id });
     }
 
@@ -2180,7 +2257,7 @@ const server = http.createServer(async (req, res) => {
             style: job.style,
             avoid: [current].filter(Boolean),
           });
-          if (r.figure && r.figure.type === 'infographic') r.figure = await hydrateInfographic(r.figure);
+          if (r.figure && r.figure.type === 'infographic') r.figure = sanitizeFigure(await hydrateInfographic(r.figure));
           if (!r.figure) continue;
           const issues = lintFigure(r.figure, block);
           if (issues.length > 0) continue;
@@ -2200,8 +2277,9 @@ const server = http.createServer(async (req, res) => {
       const index = Number(selMatch[2]);
       const body = await readJSON(req);
       if (!body.figure) return send(res, 400, { error: '没有图' });
+      if (!Number.isInteger(index) || !job.script?.blocks?.[index]) return send(res, 400, { error: '小节不对' });
       await snapshotJob(job, 'select-figure');
-      job.figures[index] = body.figure;
+      job.figures[index] = sanitizeFigure(body.figure);
       await writeJobBook(job);
       return send(res, 200, { url: job.urls.study });
     }
@@ -2212,42 +2290,49 @@ const server = http.createServer(async (req, res) => {
       const job = jobs.get(regenMatch[1]);
       if (!job) return send(res, 404, { error: '没有这个任务' });
       if (job.status === 'running' || runningJobs.has(job.id)) return send(res, 409, { error: '这个任务还在跑' });
-      const scope = body.scope === 'all' ? 'all' : 'figures';
-      await snapshotJob(job, scope === 'all' ? 'regen-all' : 'regen-figures');
-      if (scope === 'all' && job.mode === 'topic' && job.brief) {
-        job.revScript = (job.revScript || 0) + 1;
-        job.understanding = null;
-        job.script = null;
-        job.approved = false;
-        job.figureLocks = {};
-        job.figures = [];
+      if (tooManyRunning(res)) return;
+      runningJobs.add(job.id);
+      try {
+        const scope = body.scope === 'all' ? 'all' : 'figures';
+        await snapshotJob(job, scope === 'all' ? 'regen-all' : 'regen-figures');
+        if (scope === 'all' && job.mode === 'topic' && job.brief) {
+          job.revScript = (job.revScript || 0) + 1;
+          job.understanding = null;
+          job.script = null;
+          job.approved = false;
+          job.figureLocks = {};
+          job.figures = [];
+          job.status = 'running';
+          job.stage = '重新规划视觉提纲';
+          job.error = null;
+          job.cancelRequested = false;
+          await saveJob(job);
+          spawnClaimed(job, (j, s) => runTopicOutline(j, {}, s));
+          return send(res, 200, { jobId: job.id, scope, mode: 'topic' });
+        }
+        if (scope === 'all') {
+          job.revScript = (job.revScript || 0) + 1;
+          job.understanding = null;
+          job.script = null;
+          job.approved = false;
+          job.figureLocks = {};
+          job.figures = [];
+        } else {
+          const locks = job.figureLocks || {};
+          job.figures = (job.figures || []).map((f, i) => (locks[i] ? f : null));
+        }
+        job.revFigure = (job.revFigure || 0) + 1;
         job.status = 'running';
-        job.stage = '重新规划视觉提纲';
         job.error = null;
         job.cancelRequested = false;
+        job.stage = '准备';
         await saveJob(job);
-        runTopicOutline(job, {});
-        return send(res, 200, { jobId: job.id, scope, mode: 'topic' });
+        spawnClaimed(job, runJob);
+        return send(res, 200, { jobId: job.id, scope });
+      } catch (err) {
+        runningJobs.delete(job.id);
+        throw err;
       }
-      if (scope === 'all') {
-        job.revScript = (job.revScript || 0) + 1;
-        job.understanding = null;
-        job.script = null;
-        job.approved = false;
-        job.figureLocks = {};
-        job.figures = [];
-      } else {
-        const locks = job.figureLocks || {};
-        job.figures = (job.figures || []).map((f, i) => (locks[i] ? f : null));
-      }
-      job.revFigure = (job.revFigure || 0) + 1;
-      job.status = 'running';
-      job.error = null;
-      job.cancelRequested = false;
-      job.stage = '准备';
-      await saveJob(job);
-      runJob(job);
-      return send(res, 200, { jobId: job.id, scope });
     }
 
     const resumeMatch = url.pathname.match(/^\/api\/job\/([a-z0-9]+)\/resume$/);
@@ -2256,15 +2341,17 @@ const server = http.createServer(async (req, res) => {
       if (!job) return send(res, 404, { error: '没有这个任务' });
       if (job.status === 'done' && job.urls) return send(res, 200, { ok: true, status: 'done' });
       if (job.status === 'running' || runningJobs.has(job.id)) return send(res, 409, { error: '这个任务还在跑' });
+      if (tooManyRunning(res)) return;
+      runningJobs.add(job.id);
       if (job.mode === 'topic' && !job.script) {
         job.cancelRequested = false;
-        if (job.output === 'trajectory') runTopicTrajectory(job, {});
-        else if (job.brief) runTopicOutline(job, {});
-        else runTopicResearch(job);
+        if (job.output === 'trajectory') spawnClaimed(job, (j, s) => runTopicTrajectory(j, {}, s));
+        else if (job.brief) spawnClaimed(job, (j, s) => runTopicOutline(j, {}, s));
+        else spawnClaimed(job, runTopicResearch);
         return send(res, 200, { jobId: job.id });
       }
       job.cancelRequested = false;
-      runJob(job);
+      spawnClaimed(job, runJob);
       return send(res, 200, { jobId: job.id });
     }
 
@@ -2274,8 +2361,9 @@ const server = http.createServer(async (req, res) => {
       if (!job) return send(res, 404, { error: '没有这个任务' });
       if (job.status !== 'running' && !runningJobs.has(job.id)) return send(res, 400, { error: '这个任务没有在跑' });
       job.cancelRequested = true;
+      jobAborts.get(job.id)?.abort();
       job.log = job.log || [];
-      job.log.push(`${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 收到取消请求，当前步骤结束后停止`);
+      job.log.push(`${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 收到取消请求，进行中的模型调用会立即中止`);
       await saveJob(job);
       return send(res, 200, { ok: true, cancelRequested: true });
     }

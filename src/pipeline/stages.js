@@ -383,7 +383,8 @@ export async function researchTopic(model, { topic, audience = '', angle = '', s
 function normalizeTopicOutline(raw, brief) {
   const data = raw && typeof raw === 'object' ? raw : {};
   const source = Array.isArray(data.sections) ? data.sections : Array.isArray(data.pages) ? data.pages : [];
-  const sections = list(source, 24).map((p) => ({
+  // 上限与 server.js 的 MAX_SECTIONS 保持一致
+  const sections = list(source, 20).map((p) => ({
     title: text(p?.title, 60),
     claim: text(p?.claim, 120),
     prose: (Array.isArray(p?.prose) ? p.prose : [p?.prose]).map((x) => text(x, 500)).filter(Boolean).slice(0, 4),

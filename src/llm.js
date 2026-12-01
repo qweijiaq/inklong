@@ -2,16 +2,31 @@ function trimBase(url) {
   return url.replace(/\/+$/, '');
 }
 
-async function postJSON(url, headers, body, timeoutMs = 180000, attempts = 3) {
+class TruncatedError extends Error {
+  constructor(model) {
+    super(`模型输出被截断（${model} 达到输出长度上限），可换支持更长输出的模型`);
+    this.name = 'TruncatedError';
+    this.truncated = true;
+  }
+}
+
+function combineSignals(timeoutMs, signal) {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal;
+}
+
+async function postJSON(url, headers, body, timeoutMs = 180000, attempts = 3, signal, onAttempt) {
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   let lastError;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (signal?.aborted) throw new Error('已取消');
     try {
+      onAttempt?.();
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...headers },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: combineSignals(timeoutMs, signal),
       });
       const text = await res.text();
       if (!res.ok) {
@@ -30,6 +45,7 @@ async function postJSON(url, headers, body, timeoutMs = 180000, attempts = 3) {
         throw new Error(`模型返回的不是 JSON：${text.slice(0, 200)}`);
       }
     } catch (err) {
+      if (signal?.aborted) throw new Error('已取消');
       const retryable =
         err.name === 'TimeoutError' ||
         err.name === 'AbortError' ||
@@ -45,10 +61,21 @@ async function postJSON(url, headers, body, timeoutMs = 180000, attempts = 3) {
   throw lastError || new Error('模型请求失败');
 }
 
+// 截断时先加大输出预算重试一次，仍截断才报错
+async function withTruncationRetry(cfg, once, { canEscalate, initial, ceiling = 32768 }) {
+  let budget = initial;
+  for (let round = 0; ; round += 1) {
+    const { text, truncated } = await once(budget);
+    if (!truncated) return text;
+    if (!canEscalate || round >= 1 || budget >= ceiling) throw new TruncatedError(cfg.model);
+    budget = Math.min(budget * 2, ceiling);
+  }
+}
+
 function openaiModel(cfg) {
   return {
     name: cfg.model,
-    async complete({ system, prompt, timeoutMs = 180000, attempts = 3 }) {
+    async complete({ system, prompt, timeoutMs = 180000, attempts = 3, signal }) {
       const data = await postJSON(
         `${trimBase(cfg.baseUrl)}/chat/completions`,
         { authorization: `Bearer ${cfg.apiKey}`, ...(cfg.headers || {}) },
@@ -62,6 +89,8 @@ function openaiModel(cfg) {
         },
         timeoutMs,
         attempts,
+        signal,
+        cfg.onAttempt,
       );
       if (data.usage && cfg.onUsage) {
         cfg.onUsage({
@@ -69,7 +98,11 @@ function openaiModel(cfg) {
           output: data.usage.completion_tokens || 0,
         });
       }
-      return data.choices?.[0]?.message?.content ?? '';
+      const text = data.choices?.[0]?.message?.content ?? '';
+      if (data.choices?.[0]?.finish_reason === 'length') {
+        throw new TruncatedError(cfg.model);
+      }
+      return text;
     },
   };
 }
@@ -77,38 +110,43 @@ function openaiModel(cfg) {
 function anthropicModel(cfg) {
   return {
     name: cfg.model,
-    async complete({ system, prompt, timeoutMs = 180000, attempts = 3 }) {
+    async complete({ system, prompt, timeoutMs = 180000, attempts = 3, maxTokens = 8192, signal }) {
       const providerAuth =
         cfg.provider === 'opencode-go' || cfg.provider === 'opencode'
           ? { authorization: `Bearer ${cfg.apiKey}` }
           : { 'x-api-key': cfg.apiKey };
-      const data = await postJSON(
-        `${trimBase(cfg.baseUrl)}/v1/messages`,
-        {
-          ...providerAuth,
-          'anthropic-version': '2023-06-01',
-          ...(cfg.headers || {}),
-        },
-        {
-          model: cfg.model,
-          max_tokens: 8192,
-          temperature: 0.4,
-          system,
-          messages: [{ role: 'user', content: prompt }],
-        },
-        timeoutMs,
-        attempts,
-      );
-      if (data.usage && cfg.onUsage) {
-        cfg.onUsage({
-          input: data.usage.input_tokens || 0,
-          output: data.usage.output_tokens || 0,
-        });
-      }
-      return (data.content || [])
-        .filter((c) => c.type === 'text')
-        .map((c) => c.text)
-        .join('');
+      return withTruncationRetry(cfg, async (budget) => {
+        const data = await postJSON(
+          `${trimBase(cfg.baseUrl)}/v1/messages`,
+          {
+            ...providerAuth,
+            'anthropic-version': '2023-06-01',
+            ...(cfg.headers || {}),
+          },
+          {
+            model: cfg.model,
+            max_tokens: budget,
+            temperature: 0.4,
+            system,
+            messages: [{ role: 'user', content: prompt }],
+          },
+          timeoutMs,
+          attempts,
+          signal,
+          cfg.onAttempt,
+        );
+        if (data.usage && cfg.onUsage) {
+          cfg.onUsage({
+            input: data.usage.input_tokens || 0,
+            output: data.usage.output_tokens || 0,
+          });
+        }
+        const text = (data.content || [])
+          .filter((c) => c.type === 'text')
+          .map((c) => c.text)
+          .join('');
+        return { text, truncated: data.stop_reason === 'max_tokens' };
+      }, { canEscalate: true, initial: maxTokens });
     },
   };
 }
@@ -116,24 +154,31 @@ function anthropicModel(cfg) {
 function googleModel(cfg) {
   return {
     name: cfg.model,
-    async complete({ system, prompt, timeoutMs = 180000, attempts = 3 }) {
+    async complete({ system, prompt, timeoutMs = 180000, attempts = 3, maxTokens = 8192, signal }) {
       const url = `${trimBase(cfg.baseUrl)}/v1beta/models/${encodeURIComponent(
         cfg.model,
       )}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-      const data = await postJSON(url, { ...(cfg.headers || {}) }, {
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.4, responseMimeType: 'application/json' },
-      }, timeoutMs, attempts);
-      if (data.usageMetadata && cfg.onUsage) {
-        cfg.onUsage({
-          input: data.usageMetadata.promptTokenCount || 0,
-          output: data.usageMetadata.candidatesTokenCount || 0,
-        });
-      }
-      return (data.candidates?.[0]?.content?.parts || [])
-        .map((p) => p.text || '')
-        .join('');
+      return withTruncationRetry(cfg, async (budget) => {
+        const data = await postJSON(url, { ...(cfg.headers || {}) }, {
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.4,
+            responseMimeType: 'application/json',
+            maxOutputTokens: budget,
+          },
+        }, timeoutMs, attempts, signal, cfg.onAttempt);
+        if (data.usageMetadata && cfg.onUsage) {
+          cfg.onUsage({
+            input: data.usageMetadata.promptTokenCount || 0,
+            output: data.usageMetadata.candidatesTokenCount || 0,
+          });
+        }
+        const text = (data.candidates?.[0]?.content?.parts || [])
+          .map((p) => p.text || '')
+          .join('');
+        return { text, truncated: data.candidates?.[0]?.finishReason === 'MAX_TOKENS' };
+      }, { canEscalate: true, initial: maxTokens });
     },
   };
 }
