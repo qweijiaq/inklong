@@ -1,5 +1,5 @@
-import { tokens } from '../tokens.js';
-import { estimateTextWidth, plainText, roundRect, r, scribbleUnderline, tape } from '../svg.js';
+import { tokens, sansStack } from '../tokens.js';
+import { estimateTextWidth, escapeXml, plainText, roundRect, r, scribbleUnderline, tape } from '../svg.js';
 import { renderIcon } from '../icons.js';
 
 export function isFocused(spec, ...names) {
@@ -48,8 +48,20 @@ function findAnchor(boxes, at) {
 function badge(x, y, number) {
   return [
     `<circle cx="${r(x)}" cy="${r(y)}" r="8" fill="${tokens.accent}" stroke="${tokens.paper}" stroke-width="1.6"/>`,
-    `<text x="${r(x)}" y="${r(y + 3.5)}" font-size="9" text-anchor="middle" fill="${tokens.paper}" font-family="PingFang SC, sans-serif">${number}</text>`,
+    `<text x="${r(x)}" y="${r(y + 3.5)}" font-size="9" text-anchor="middle" fill="${tokens.paper}" font-family='${sansStack}'>${number}</text>`,
   ].join('');
+}
+
+/**
+ * SVG 本体的可访问名：优先用调用方传入的主张/标题（a11yName），
+ * 其次 spec.ariaName / title / caption / takeaway，最后兜底"插图"。
+ * 根 svg 带 role="img" 时必须自带 aria-label，不能只依赖外层 figure。
+ */
+export function figureA11yName(spec, a11yName) {
+  const raw = String(
+    a11yName || spec?.ariaName || spec?.title || spec?.caption || spec?.takeaway || '',
+  ).trim();
+  return (raw || '插图').slice(0, 80);
 }
 
 /**
@@ -57,11 +69,12 @@ function badge(x, y, number) {
  * 注释不画引线，改成编号贴纸 + 图下注释栏，避免和节点/连线抢位置，
  * 也不会破坏现有的遮挡校验。
  */
-export function decorateFigure(spec, { width, height, parts, boxes }) {
+export function decorateFigure(spec, { width, height, parts, boxes }, a11yName = '') {
   const annotations = cleanAnnotations(spec);
   const takeaway = String(spec?.takeaway || '').trim().slice(0, 48);
+  const label = escapeXml(figureA11yName(spec, a11yName));
   if (annotations.length === 0 && !takeaway) {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img">${parts.join('')}</svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${label}">${parts.join('')}</svg>`;
     return { svg, width, height, boxes };
   }
   const extra = [];
@@ -117,11 +130,11 @@ export function decorateFigure(spec, { width, height, parts, boxes }) {
   }
 
   const nextHeight = Math.ceil(footerY + 12);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.ceil(maxW)} ${nextHeight}" width="100%" role="img">${parts.join('')}${extra.join('')}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.ceil(maxW)} ${nextHeight}" width="100%" role="img" aria-label="${label}">${parts.join('')}${extra.join('')}</svg>`;
   return { svg, width: Math.ceil(maxW), height: nextHeight, boxes };
 }
 
-export function decorateSvg(spec, svg, width, height) {
+export function decorateSvg(spec, svg, width, height, a11yName = '') {
   const inner = String(svg)
     .replace(/^[\s\S]*?<svg[^>]*>/, '')
     .replace(/<\/svg>\s*$/, '');
@@ -130,5 +143,5 @@ export function decorateSvg(spec, svg, width, height) {
     height,
     parts: [inner],
     boxes: { nodes: [], texts: [], segments: [] },
-  });
+  }, a11yName);
 }

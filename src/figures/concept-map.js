@@ -1,6 +1,6 @@
 import { tokens, metrics, fontStack } from '../tokens.js';
 import { safeFill } from '../theme.js';
-import { estimateTextWidth, plainText, roundRect, r } from '../svg.js';
+import { escapeXml, estimateTextWidth, plainText, roundRect, r } from '../svg.js';
 import { checkOcclusion, rectsIntersect } from '../layout.js';
 import { decorateFigure, isFocused } from './decor.js';
 
@@ -326,14 +326,10 @@ function chipColored(x, y, text, color) {
   return {
     svg: [
       `<rect x="${r(left)}" y="${r(top)}" width="${r(w)}" height="${r(h)}" rx="${r(h / 2)}" fill="${tokens.paper}"/>`,
-      `<text x="${r(x)}" y="${r(y + fontSize * 0.35)}" font-size="${fontSize}" fill="${color}" text-anchor="middle" font-family='"LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "Songti SC", serif'>${escapeText(text)}</text>`,
+      `<text x="${r(x)}" y="${r(y + fontSize * 0.35)}" font-size="${fontSize}" fill="${color}" text-anchor="middle" font-family='${fontStack}'>${escapeXml(text)}</text>`,
     ].join(''),
     box: { x: left, y: top, w, h, kind: 'text' },
   };
-}
-
-function escapeText(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 export function assertConceptMap(spec) {

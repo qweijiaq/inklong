@@ -103,7 +103,7 @@ function renderActionPanel(panel, ox, oy, parts, texts) {
     }
 
     xs.forEach((x, i) => {
-      parts.push(`<ellipse cx="${r(x)}" cy="${r(baseline + 4)}" rx="22" ry="5" fill="#d9d5c9" opacity=".55"/>`);
+      parts.push(`<ellipse cx="${r(x)}" cy="${r(baseline + 4)}" rx="22" ry="5" fill="${tokens.shadow}" opacity=".55"/>`);
       const out = renderPart('person', 0, 0, { ...people[i], mood: people[i].mood || (i === 0 ? 'determined' : 'neutral') });
       parts.push(`<g transform="translate(${r(x)},${r(baseline)}) scale(0.92)">${out.svg}</g>`);
       label(x, baseline + 26, people[i].label);
@@ -115,7 +115,7 @@ function renderActionPanel(panel, ox, oy, parts, texts) {
     const ax = ox + PANEL_W * 0.33;
     const px = ox + PANEL_W * 0.67;
     for (const x of [ax, px]) {
-      parts.push(`<ellipse cx="${r(x)}" cy="${r(baseline + 4)}" rx="24" ry="5" fill="#d9d5c9" opacity=".55"/>`);
+      parts.push(`<ellipse cx="${r(x)}" cy="${r(baseline + 4)}" rx="24" ry="5" fill="${tokens.shadow}" opacity=".55"/>`);
     }
     const a = renderPart('person', 0, 0, {
       ...actor,
@@ -187,12 +187,12 @@ function renderActionPanel(panel, ox, oy, parts, texts) {
   };
 
   parts.push(
-    `<ellipse cx="${r(actorX)}" cy="${r(baseline + 4)}" rx="${r(26 * s)}" ry="5" fill="#d9d5c9" opacity=".55"/>`,
+    `<ellipse cx="${r(actorX)}" cy="${r(baseline + 4)}" rx="${r(26 * s)}" ry="5" fill="${tokens.shadow}" opacity=".55"/>`,
   );
   const carriedBox = action === 'carry' && object?.part === 'box';
   if (object && !carriedBox) {
     parts.push(
-      `<ellipse cx="${r(objectX)}" cy="${r(baseline + 4)}" rx="${r(24 * s)}" ry="5" fill="#d9d5c9" opacity=".55"/>`,
+      `<ellipse cx="${r(objectX)}" cy="${r(baseline + 4)}" rx="${r(24 * s)}" ry="5" fill="${tokens.shadow}" opacity=".55"/>`,
     );
   }
 
@@ -214,7 +214,7 @@ function drawSetting(setting, ox, oy, parts) {
     );
   } else if (setting === 'night') {
     parts.push(
-      `<g opacity=".55"><path d="M${ox + PANEL_W - 62},${oy + 44} a16,16 0 1,0 12,26 a13,13 0 1,1 -12,-26 Z" fill="#eeede6" stroke="${tokens.line}" stroke-width="1.4"/><circle cx="${ox + 46}" cy="${oy + 38}" r="1.4" fill="${tokens.line}"/><circle cx="${ox + 72}" cy="${oy + 56}" r="1.2" fill="${tokens.line}"/><circle cx="${ox + 96}" cy="${oy + 40}" r="1.4" fill="${tokens.line}"/></g>`,
+      `<g opacity=".55"><path d="M${ox + PANEL_W - 62},${oy + 44} a16,16 0 1,0 12,26 a13,13 0 1,1 -12,-26 Z" fill="${tokens.surface2}" stroke="${tokens.line}" stroke-width="1.4"/><circle cx="${ox + 46}" cy="${oy + 38}" r="1.4" fill="${tokens.line}"/><circle cx="${ox + 72}" cy="${oy + 56}" r="1.2" fill="${tokens.line}"/><circle cx="${ox + 96}" cy="${oy + 40}" r="1.4" fill="${tokens.line}"/></g>`,
     );
   } else if (setting === 'rain') {
     const lines = [];
@@ -228,7 +228,7 @@ function drawSetting(setting, ox, oy, parts) {
     );
   } else if (setting === 'outdoor') {
     parts.push(
-      `<g opacity=".6"><rect x="${ox + PANEL_W - 58}" y="${oy + 150}" width="6" height="36" fill="#b7a98c" stroke="${tokens.line}" stroke-width="1.2"/><circle cx="${ox + PANEL_W - 55}" cy="${oy + 140}" r="18" fill="#e8ece2" stroke="${tokens.line}" stroke-width="1.4"/><path d="M${ox + 40},${oy + 46} q8,-10 16,0 q8,-10 16,0" fill="none" stroke="${tokens.line}" stroke-width="1.4" opacity=".7"/></g>`,
+      `<g opacity=".6"><rect x="${ox + PANEL_W - 58}" y="${oy + 150}" width="6" height="36" fill="${tokens.woodDark}" stroke="${tokens.line}" stroke-width="1.2"/><circle cx="${ox + PANEL_W - 55}" cy="${oy + 140}" r="18" fill="${tokens.successSoft}" stroke="${tokens.line}" stroke-width="1.4"/><path d="M${ox + 40},${oy + 46} q8,-10 16,0 q8,-10 16,0" fill="none" stroke="${tokens.line}" stroke-width="1.4" opacity=".7"/></g>`,
     );
   }
 }
@@ -376,12 +376,6 @@ export function renderScene(spec) {
       parts.push(out.svg);
     });
   });
-
-  const svg = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img">`,
-    parts.join(''),
-    '</svg>',
-  ].join('');
 
   const focusNode = nodes.find((n) => isFocused(spec, n.label));
   if (focusNode) {

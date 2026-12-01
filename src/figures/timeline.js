@@ -34,7 +34,7 @@ export function renderTimeline(spec) {
     const x = edge + i * step;
     const above = i % 2 === 0;
     const focused = isFocused(spec, ev.label, ev.at);
-    parts.push(`<circle cx="${r(x)}" cy="${lineY}" r="${focused ? 9 : 6}" fill="${focused ? tokens.accent : tokens.accent}"/>`);
+    parts.push(`<circle cx="${r(x)}" cy="${lineY}" r="${focused ? 9 : 6}" fill="${tokens.accent}"/>`);
     if (focused) {
       parts.push(`<circle cx="${r(x)}" cy="${lineY}" r="14" fill="none" stroke="${tokens.accent}" stroke-width="1.4" stroke-dasharray="3 4"/>`);
     }

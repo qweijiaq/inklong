@@ -1,48 +1,9 @@
-import { renderConceptMap } from './figures/concept-map.js';
-import { renderCausalChain } from './figures/causal-chain.js';
-import { renderFlow } from './figures/flow.js';
-import { renderCompare } from './figures/compare.js';
-import { renderTimeline } from './figures/timeline.js';
-import { renderQuantity } from './figures/quantity.js';
-import { renderScene } from './figures/scene.js';
-import { infographicSize } from './figures/infographic.js';
-import { renderMatrix } from './figures/matrix.js';
-import { renderMindMap } from './figures/mind-map.js';
-import { renderPyramid, renderFunnel } from './figures/pyramid.js';
-import { renderArchitecture } from './figures/architecture.js';
-import { renderSequence } from './figures/sequence.js';
-import { renderStateMachine } from './figures/state-machine.js';
-import { renderTree } from './figures/tree.js';
+// 渲染器注册表已拆分到 src/figures/index.js；这里 re-export renderFigure，
+// 保持 server.js / webdoc.js / pipeline / scripts 的既有导入路径可用。
+import { renderFigure } from './figures/index.js';
 import { renderIP, renderIPInline, renderIPFull } from './ip.js';
 
-const RENDERERS = {
-  'concept-map': renderConceptMap,
-  'causal-chain': renderCausalChain,
-  flow: renderFlow,
-  compare: renderCompare,
-  timeline: renderTimeline,
-  quantity: renderQuantity,
-  scene: renderScene,
-  matrix: renderMatrix,
-  'mind-map': renderMindMap,
-  pyramid: renderPyramid,
-  funnel: renderFunnel,
-  architecture: renderArchitecture,
-  sequence: renderSequence,
-  'state-machine': renderStateMachine,
-  tree: renderTree,
-  infographic: (spec) => {
-    if (!spec.svg) throw new Error('infographic 还没有渲染');
-    const { width, height } = infographicSize(spec.svg);
-    return { svg: spec.svg, width, height, boxes: { nodes: [], texts: [], segments: [] } };
-  },
-};
-
-export function renderFigure(spec) {
-  const fn = RENDERERS[spec.type];
-  if (!fn) throw new Error(`未知图型：${spec.type}`);
-  return fn(spec);
-}
+export { renderFigure };
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -52,9 +13,9 @@ function escMultiline(s) {
   return esc(s).replace(/\n/g, '<br>');
 }
 
-function figureBlock(fig, maxH = 480) {
+function figureBlock(fig, name = '') {
   if (!fig) return '';
-  const out = renderFigure(fig);
+  const out = renderFigure({ ...fig, ariaName: fig.ariaName || name });
   const title = fig.title ? `<div class="fig-title">${esc(fig.title)}</div>` : '';
   const caption = fig.caption
     ? `<figcaption><span class="fig-no">图 ${esc(fig.no || '')}</span>${esc(fig.caption)}</figcaption>`
@@ -134,7 +95,7 @@ export function renderPage(page, index, meta) {
       <h2 class="title">${esc(page.title)}</h2>
       <p class="lead">${esc(page.lead)}</p>
       <div class="body">${paragraphs(page.body)}</div>
-      ${page.figure ? figureBlock(page.figure, 370) : ''}
+      ${page.figure ? figureBlock(page.figure, page.title) : ''}
       ${ipRow(page.ip)}
       ${pageno}
     </section>`;
@@ -146,7 +107,7 @@ export function renderPage(page, index, meta) {
       <div class="kicker">${esc(page.kicker)}</div>
       <h2 class="title">${esc(page.title)}</h2>
       <p class="lead">${esc(page.lead)}</p>
-      ${figureBlock(page.figure, 370)}
+      ${figureBlock(page.figure, page.title)}
       <div class="remember big"><b>带走这一句</b><span>${esc(page.remember)}</span></div>
       ${pageno}
     </section>`;
@@ -158,7 +119,7 @@ export function renderPage(page, index, meta) {
       <div class="kicker">${esc(page.kicker)}</div>
       <h2 class="title">${esc(page.title)}</h2>
       <p class="lead">${esc(page.lead)}</p>
-      ${figureBlock(page.figure, 580)}
+      ${figureBlock(page.figure, page.title)}
       ${ipRow(page.ip)}
       ${pageno}
     </section>`;
@@ -178,7 +139,7 @@ export function renderPage(page, index, meta) {
           <div class="think"><b>想一想</b><span>${esc(page.think)}</span></div>
         </div>
         <div class="col-fig">
-          ${figureBlock(page.figure, 460)}
+          ${figureBlock(page.figure, page.title)}
         </div>
       </div>
       ${ipRow(page.ip)}
@@ -193,7 +154,7 @@ export function renderPage(page, index, meta) {
       <div class="kicker">${esc(page.kicker)}</div>
       <h2 class="title">${esc(page.title)}</h2>
       <p class="lead">${esc(page.lead)}</p>
-      ${figureBlock(page.figure, 370)}
+      ${figureBlock(page.figure, page.title)}
       <div class="sbox"><b>定义</b><span>${esc(page.define)}</span></div>
       <div class="sbox"><b>例子</b><span>${ex.map((e) => `<i>·</i>${esc(e)}`).join('<br>')}</span></div>
       <div class="think"><b>想一想</b><span>${esc(page.think)}</span></div>
@@ -242,7 +203,7 @@ export function renderPage(page, index, meta) {
     <div class="kicker">${esc(page.kicker)}</div>
     <h2 class="title">${esc(page.title)}</h2>
     <p class="lead">${esc(page.lead)}</p>
-    ${figureBlock(page.figure, 480)}
+    ${figureBlock(page.figure, page.title)}
     <div class="body">${paragraphs(page.body)}</div>
     ${page.remember ? `<div class="remember"><b>记住</b><span>${esc(page.remember)}</span></div>` : ''}
     ${ipRow(page.ip)}

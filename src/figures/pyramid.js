@@ -38,11 +38,6 @@ function drawLevels(spec, { narrowBottom }) {
     }
   }
 
-  const svg = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${height}" width="100%" role="img">`,
-    parts.join(''),
-    '</svg>',
-  ].join('');
   return decorateFigure(spec, {
     width: W,
     height,

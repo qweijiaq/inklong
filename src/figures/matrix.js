@@ -1,5 +1,5 @@
 import { tokens, fontStack } from '../tokens.js';
-import { plainText, roundRect, r } from '../svg.js';
+import { escapeXml, plainText, roundRect, r } from '../svg.js';
 import { checkOcclusion } from '../layout.js';
 import { decorateFigure, isFocused } from './decor.js';
 
@@ -89,12 +89,6 @@ export function renderMatrix(spec) {
     }
   }
 
-  const svg = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" role="img">`,
-    parts.join(''),
-    '</svg>',
-  ].join('');
-
   return decorateFigure(spec, {
     width: W,
     height: H,
@@ -107,7 +101,7 @@ function chipLabelAt(x, y, text) {
   const w = text.length * 12 + 16;
   const h = 24;
   return {
-    svg: `<rect x="${r(x - w / 2)}" y="${r(y - h / 2)}" width="${r(w)}" height="${h}" rx="12" fill="${tokens.accent}"/><text x="${r(x)}" y="${r(y + 5)}" font-size="12" text-anchor="middle" fill="#fbfaf5" font-family='${fontStack}'>${String(text).replace(/</g, '&lt;')}</text>`,
+    svg: `<rect x="${r(x - w / 2)}" y="${r(y - h / 2)}" width="${r(w)}" height="${h}" rx="12" fill="${tokens.accent}"/><text x="${r(x)}" y="${r(y + 5)}" font-size="12" text-anchor="middle" fill="${tokens.paper}" font-family='${fontStack}'>${escapeXml(text)}</text>`,
     box: { x: x - w / 2, y: y - h / 2, w, h, kind: 'text' },
   };
 }

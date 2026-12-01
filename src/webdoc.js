@@ -1,20 +1,24 @@
-import { renderFigure } from './book.js';
+import { renderFigure } from './figures/index.js';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-function figureBlock(fig) {
+function figureBlock(fig, fallbackName = '', sectionId = '') {
   if (!fig) return '';
   try {
-    const out = renderFigure(fig);
+    const out = renderFigure({ ...fig, ariaName: fig.ariaName || fallbackName });
     const title = fig.title ? `<div class="doc-figure-title">${esc(fig.title)}</div>` : '';
     const caption = fig.caption
       ? `<figcaption><span>图 ${esc(fig.no || '')}</span>${esc(fig.caption)}</figcaption>`
       : '';
-    const label = fig.title || fig.caption || '插图';
+    const label = fig.title || fig.caption || fallbackName || '插图';
     return `<figure class="doc-figure" aria-label="${esc(label)}">${title}<div class="doc-figure-frame">${out.svg}</div>${caption}</figure>`;
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[webdoc] 插图渲染失败，已跳过：section=${sectionId || '?'} figure=${fig.no || '?'} type=${fig.type || '?'}`,
+      err && err.message ? err.message : err,
+    );
     return '';
   }
 }
@@ -33,7 +37,7 @@ function renderSection(section) {
     </section>`;
   }
   const layout = ['sticky', 'split', 'wide', 'text'].includes(section.layout) ? section.layout : 'wide';
-  const fig = figureBlock(section.figure);
+  const fig = figureBlock(section.figure, section.claim || section.title, section.id);
   return `<section class="doc-section layout-${layout}" id="${esc(section.id)}" data-section>
     <header class="doc-section-head">
       <div class="doc-kicker">${esc(section.kicker || '')}</div>
@@ -64,7 +68,7 @@ function renderClosing(closing) {
     <div class="doc-kicker">收束</div>
     <h2>${esc(closing.title || '把这一篇连起来')}</h2>
     ${closing.lead ? `<p class="doc-claim">${esc(closing.lead)}</p>` : ''}
-    ${closing.figure ? `<div class="doc-closing-figure">${figureBlock(closing.figure)}</div>` : ''}
+    ${closing.figure ? `<div class="doc-closing-figure">${figureBlock(closing.figure, closing.lead || closing.title, 'closing')}</div>` : ''}
     ${closing.remember ? `<div class="doc-takeaway"><span>带走这一句</span><p>${esc(closing.remember)}</p></div>` : ''}
   </section>`;
 }
@@ -147,12 +151,20 @@ ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta property=
 <script>
 (() => {
   const bar = document.querySelector('.read-progress i');
+  let ticking = false;
   const update = () => {
+    ticking = false;
     const el = document.documentElement;
     const max = el.scrollHeight - el.clientHeight;
     bar.style.transform = 'scaleX(' + (max > 0 ? Math.min(1, el.scrollTop / max) : 0) + ')';
   };
-  document.addEventListener('scroll', update, { passive: true });
+  const onScroll = () => {
+    if (!ticking) {
+      ticking = true;
+      requestAnimationFrame(update);
+    }
+  };
+  document.addEventListener('scroll', onScroll, { passive: true });
   update();
 
   const links = [...document.querySelectorAll('.doc-toc a[href^="#"]')];

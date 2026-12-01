@@ -78,12 +78,6 @@ export function renderCompare(spec) {
     plainText(vsX, PAD + headH + 16, 'vs', { fontSize: 9, fill: tokens.muted }),
   );
 
-  const svg = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img">`,
-    parts.join(''),
-    '</svg>',
-  ].join('');
-
   return decorateFigure(spec, {
     width,
     height,

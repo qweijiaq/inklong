@@ -1,24 +1,24 @@
-import { tokens } from './tokens.js';
+import { tokens, fontStack } from './tokens.js';
 import { r, escapeXml } from './svg.js';
 import { ICON_NAMES, renderIcon } from './icons.js';
 
 function personPose(pose) {
   switch (pose) {
     case 'push':
-      return '<path d="M9,-31 L24,-36" stroke="#1e1e1a" stroke-width="2.4" stroke-linecap="round"/><path d="M24,-36 l-6,-1 M24,-36 l-3,5" fill="none" stroke="#1e1e1a" stroke-width="2.4" stroke-linecap="round"/>';
+      return `<path d="M9,-31 L24,-36" stroke="${tokens.ink}" stroke-width="2.4" stroke-linecap="round"/><path d="M24,-36 l-6,-1 M24,-36 l-3,5" fill="none" stroke="${tokens.ink}" stroke-width="2.4" stroke-linecap="round"/>`;
     case 'point':
-      return '<path d="M9,-30 L26,-44" stroke="#1e1e1a" stroke-width="2.4" stroke-linecap="round"/><path d="M26,-44 l-7,1 M26,-44 l0,6" fill="none" stroke="#1e1e1a" stroke-width="2.4" stroke-linecap="round"/>';
+      return `<path d="M9,-30 L26,-44" stroke="${tokens.ink}" stroke-width="2.4" stroke-linecap="round"/><path d="M26,-44 l-7,1 M26,-44 l0,6" fill="none" stroke="${tokens.ink}" stroke-width="2.4" stroke-linecap="round"/>`;
     case 'shrug':
-      return '<path d="M-9,-29 L-20,-24 M9,-29 L20,-24" stroke="#1e1e1a" stroke-width="2.4" stroke-linecap="round"/><path d="M-20,-24 l-2,6 M20,-24 l2,6" stroke="#1e1e1a" stroke-width="2.4" stroke-linecap="round"/>';
+      return `<path d="M-9,-29 L-20,-24 M9,-29 L20,-24" stroke="${tokens.ink}" stroke-width="2.4" stroke-linecap="round"/><path d="M-20,-24 l-2,6 M20,-24 l2,6" stroke="${tokens.ink}" stroke-width="2.4" stroke-linecap="round"/>`;
     case 'scratch':
-      return '<path d="M9,-32 L16,-48" stroke="#1e1e1a" stroke-width="2.4" stroke-linecap="round"/><path d="M16,-48 q4,-4 0,-8" fill="none" stroke="#1e1e1a" stroke-width="2.2" stroke-linecap="round"/><path d="M-9,-30 L-13,-16" stroke="#1e1e1a" stroke-width="2.2" stroke-linecap="round" opacity=".55"/>';
+      return `<path d="M9,-32 L16,-48" stroke="${tokens.ink}" stroke-width="2.4" stroke-linecap="round"/><path d="M16,-48 q4,-4 0,-8" fill="none" stroke="${tokens.ink}" stroke-width="2.2" stroke-linecap="round"/><path d="M-9,-30 L-13,-16" stroke="${tokens.ink}" stroke-width="2.2" stroke-linecap="round" opacity=".55"/>`;
     case 'carry':
-      return '<path d="M-10,-30 L-16,-20 M10,-30 L16,-20" stroke="#1e1e1a" stroke-width="2.4" stroke-linecap="round"/><rect x="-17" y="-24" width="34" height="18" rx="2" fill="#eeede6" stroke="#1e1e1a" stroke-width="2"/>';
+      return `<path d="M-10,-30 L-16,-20 M10,-30 L16,-20" stroke="${tokens.ink}" stroke-width="2.4" stroke-linecap="round"/><rect x="-17" y="-24" width="34" height="18" rx="2" fill="${tokens.surface2}" stroke="${tokens.ink}" stroke-width="2"/>`;
     case 'walk':
-      return '<path d="M-9,-30 L-14,-14 M9,-30 L14,-14" stroke="#1e1e1a" stroke-width="2.4" stroke-linecap="round"/><path d="M-4,-12 L-10,0 M4,-12 L10,0" stroke="#1e1e1a" stroke-width="2.4" stroke-linecap="round"/>';
+      return `<path d="M-9,-30 L-14,-14 M9,-30 L14,-14" stroke="${tokens.ink}" stroke-width="2.4" stroke-linecap="round"/><path d="M-4,-12 L-10,0 M4,-12 L10,0" stroke="${tokens.ink}" stroke-width="2.4" stroke-linecap="round"/>`;
     case 'idle':
     default:
-      return '<path d="M-9,-30 L-13,-16 M9,-30 L13,-16" stroke="#1e1e1a" stroke-width="2.2" stroke-linecap="round" opacity=".55"/>';
+      return `<path d="M-9,-30 L-13,-16 M9,-30 L13,-16" stroke="${tokens.ink}" stroke-width="2.2" stroke-linecap="round" opacity=".55"/>`;
   }
 }
 
@@ -50,7 +50,7 @@ const PARTS = {
     const scale = opts.scale || 1;
     const svg = [
       `<g transform="translate(${r(x)},${r(y)}) scale(${scale})">`,
-      `<rect x="-30" y="-34" width="60" height="26" rx="4" fill="#ddd5c2" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+      `<rect x="-30" y="-34" width="60" height="26" rx="4" fill="${tokens.wood}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
       `<path d="M-30,-30 L-10,-44 L10,-44 L30,-30" fill="none" stroke="${tokens.ink}" stroke-width="2.2"/>`,
       `<circle cx="-16" cy="-4" r="7" fill="${tokens.paper}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
       `<circle cx="16" cy="-4" r="7" fill="${tokens.paper}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
@@ -62,7 +62,7 @@ const PARTS = {
   box(x, y, opts = {}) {
     const w = opts.w || 46;
     const h = opts.h || 34;
-    const svg = `<g transform="translate(${r(x)},${r(y)})"><rect x="${-w / 2}" y="${-h}" width="${w}" height="${h}" rx="3" fill="#eeede6" stroke="${tokens.ink}" stroke-width="2.2"/><path d="M${-w / 2},${-h + 10} L${w / 2},${-h + 10}" stroke="${tokens.ink}" stroke-width="1.4" opacity=".5"/></g>`;
+    const svg = `<g transform="translate(${r(x)},${r(y)})"><rect x="${-w / 2}" y="${-h}" width="${w}" height="${h}" rx="3" fill="${tokens.surface2}" stroke="${tokens.ink}" stroke-width="2.2"/><path d="M${-w / 2},${-h + 10} L${w / 2},${-h + 10}" stroke="${tokens.ink}" stroke-width="1.4" opacity=".5"/></g>`;
     return { svg, box: { x: x - w / 2, y: y - h, w, h } };
   },
 
@@ -77,7 +77,7 @@ const PARTS = {
     const svg = [
       `<g transform="translate(${r(x)},${r(y)}) scale(${scale})">`,
       `<circle cx="0" cy="0" r="12" fill="${tokens.highlight}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
-      `<path d="M-6,12 h12 v5 h-12 z" fill="#d7d4c9" stroke="${tokens.ink}" stroke-width="1.8"/>`,
+      `<path d="M-6,12 h12 v5 h-12 z" fill="${tokens.lineSoft}" stroke="${tokens.ink}" stroke-width="1.8"/>`,
       `<path d="M0,-5 L0,4 M-3,0 q3,-4 6,0" fill="none" stroke="${tokens.ink}" stroke-width="1.6"/>`,
       `<path d="M-20,-14 L-14,-10 M20,-14 L14,-10 M-22,0 L-15,0 M22,0 L15,0" stroke="${tokens.highlight}" stroke-width="2.4" stroke-linecap="round"/>`,
       '</g>',
@@ -89,7 +89,7 @@ const PARTS = {
     const svg = [
       `<g transform="translate(${r(x)},${r(y)})">`,
       // 车
-      `<rect x="6" y="-32" width="54" height="24" rx="4" fill="#ddd5c2" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+      `<rect x="6" y="-32" width="54" height="24" rx="4" fill="${tokens.wood}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
       `<path d="M6,-28 L22,-42 L46,-42 L60,-28" fill="none" stroke="${tokens.ink}" stroke-width="2.2"/>`,
       `<circle cx="20" cy="-5" r="6.5" fill="${tokens.paper}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
       `<circle cx="48" cy="-5" r="6.5" fill="${tokens.paper}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
@@ -107,7 +107,7 @@ const PARTS = {
   blockedDoor(x, y, opts = {}) {
     const svg = [
       `<g transform="translate(${r(x)},${r(y)})">`,
-      `<rect x="8" y="-70" width="42" height="70" rx="3" fill="#ddd5c2" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+      `<rect x="8" y="-70" width="42" height="70" rx="3" fill="${tokens.wood}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
       `<rect x="14" y="-62" width="30" height="28" rx="2" fill="none" stroke="${tokens.ink}" stroke-width="1.2" opacity=".5"/>`,
       `<circle cx="44" cy="-36" r="2.4" fill="${tokens.ink}"/>`,
       `<circle cx="-24" cy="-46" r="9" fill="${tokens.skin}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
@@ -125,7 +125,7 @@ const PARTS = {
       `<g transform="translate(${r(x)},${r(y)})">`,
       `<path d="M8,-70 L62,-70" stroke="${tokens.ink}" stroke-width="2.6" stroke-linecap="round"/>`,
       `<path d="M8,-70 L8,-62 M62,-70 L62,-62" stroke="${tokens.ink}" stroke-width="1.6" opacity=".5"/>`,
-      `<rect x="16" y="-94" width="38" height="24" rx="3" fill="#eeede6" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+      `<rect x="16" y="-94" width="38" height="24" rx="3" fill="${tokens.surface2}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
       `<circle cx="-20" cy="-46" r="9" fill="${tokens.skin}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
       `<path d="M-30,-36 C-31,-24 -28,-12 -20,-12 C-12,-12 -9,-24 -10,-36 Z" fill="${tokens.coat}" stroke="${tokens.ink}" stroke-width="2.2" stroke-linejoin="round"/>`,
       `<path d="M-24,-12 L-26,0 M-16,-12 L-14,0" stroke="${tokens.ink}" stroke-width="2.4" stroke-linecap="round"/>`,
@@ -183,10 +183,10 @@ const PARTS = {
     const w = opts.w || 76;
     const svg = [
       `<g transform="translate(${r(x)},${r(y)})">`,
-      `<rect x="${-w / 2}" y="-26" width="${w}" height="20" rx="6" fill="#e9ecf3" stroke="${tokens.ink}" stroke-width="2.2"/>`,
-      `<rect x="${-w / 2}" y="-44" width="${w}" height="22" rx="7" fill="#eef1f8" stroke="${tokens.ink}" stroke-width="2.2"/>`,
-      `<rect x="${-w / 2 - 6}" y="-34" width="10" height="24" rx="4" fill="#e9ecf3" stroke="${tokens.ink}" stroke-width="2"/>`,
-      `<rect x="${w / 2 - 4}" y="-34" width="10" height="24" rx="4" fill="#e9ecf3" stroke="${tokens.ink}" stroke-width="2"/>`,
+      `<rect x="${-w / 2}" y="-26" width="${w}" height="20" rx="6" fill="${tokens.info}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+      `<rect x="${-w / 2}" y="-44" width="${w}" height="22" rx="7" fill="${tokens.info}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+      `<rect x="${-w / 2 - 6}" y="-34" width="10" height="24" rx="4" fill="${tokens.info}" stroke="${tokens.ink}" stroke-width="2"/>`,
+      `<rect x="${w / 2 - 4}" y="-34" width="10" height="24" rx="4" fill="${tokens.info}" stroke="${tokens.ink}" stroke-width="2"/>`,
       `<path d="M${-w / 2 + 6},-6 L${-w / 2 + 4},0 M${w / 2 - 6},-6 L${w / 2 - 4},0" stroke="${tokens.ink}" stroke-width="2.2" stroke-linecap="round"/>`,
       '</g>',
     ].join('');
@@ -198,7 +198,7 @@ const PARTS = {
     const h = opts.h || 66;
     const svg = [
       `<g transform="translate(${r(x)},${r(y)})">`,
-      `<rect x="${-w / 2}" y="${-h}" width="${w}" height="${h}" rx="3" fill="#ddd5c2" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+      `<rect x="${-w / 2}" y="${-h}" width="${w}" height="${h}" rx="3" fill="${tokens.wood}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
       `<rect x="${-w / 2 + 6}" y="${-h + 8}" width="${w - 12}" height="${h * 0.42}" rx="2" fill="none" stroke="${tokens.ink}" stroke-width="1.4" opacity=".5"/>`,
       `<circle cx="${w / 2 - 8}" cy="${-h / 2 + 6}" r="2.4" fill="${tokens.ink}"/>`,
       '</g>',
@@ -212,9 +212,9 @@ const PARTS = {
     const roofH = 24;
     const svg = [
       `<g transform="translate(${r(x)},${r(y)})">`,
-      `<rect x="${-w / 2}" y="${-bodyH}" width="${w}" height="${bodyH}" fill="#fbfaf5" stroke="${tokens.ink}" stroke-width="2.2"/>`,
-      `<path d="M${-w / 2 - 6},${-bodyH} L0,${-bodyH - roofH} L${w / 2 + 6},${-bodyH} Z" fill="#2f4f9e" stroke="${tokens.ink}" stroke-width="2.2" stroke-linejoin="round" opacity=".85"/>`,
-      `<rect x="-9" y="${-18}" width="18" height="18" fill="#ddd5c2" stroke="${tokens.ink}" stroke-width="1.8"/>`,
+      `<rect x="${-w / 2}" y="${-bodyH}" width="${w}" height="${bodyH}" fill="${tokens.paper}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+      `<path d="M${-w / 2 - 6},${-bodyH} L0,${-bodyH - roofH} L${w / 2 + 6},${-bodyH} Z" fill="${tokens.accent}" stroke="${tokens.ink}" stroke-width="2.2" stroke-linejoin="round" opacity=".85"/>`,
+      `<rect x="-9" y="${-18}" width="18" height="18" fill="${tokens.wood}" stroke="${tokens.ink}" stroke-width="1.8"/>`,
       `<rect x="${-w / 2 + 8}" y="${-bodyH + 8}" width="12" height="10" fill="none" stroke="${tokens.ink}" stroke-width="1.4" opacity=".6"/>`,
       '</g>',
     ].join('');
@@ -225,10 +225,10 @@ const PARTS = {
     const s = opts.scale || 1;
     const svg = [
       `<g transform="translate(${r(x)},${r(y)}) scale(${s})">`,
-      `<rect x="-4" y="-30" width="8" height="30" fill="#b7a98c" stroke="${tokens.ink}" stroke-width="2"/>`,
-      `<circle cx="0" cy="-44" r="18" fill="#e8ece2" stroke="${tokens.ink}" stroke-width="2.2"/>`,
-      `<circle cx="-12" cy="-34" r="12" fill="#e8ece2" stroke="${tokens.ink}" stroke-width="2.2"/>`,
-      `<circle cx="12" cy="-34" r="12" fill="#e8ece2" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+      `<rect x="-4" y="-30" width="8" height="30" fill="${tokens.woodDark}" stroke="${tokens.ink}" stroke-width="2"/>`,
+      `<circle cx="0" cy="-44" r="18" fill="${tokens.successSoft}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+      `<circle cx="-12" cy="-34" r="12" fill="${tokens.successSoft}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+      `<circle cx="12" cy="-34" r="12" fill="${tokens.successSoft}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
       '</g>',
     ].join('');
     return { svg, box: { x: x - 24 * s, y: y - 62 * s, w: 48 * s, h: 62 * s } };
@@ -238,7 +238,7 @@ const PARTS = {
     const w = opts.w || 64;
     const svg = [
       `<g transform="translate(${r(x)},${r(y)})">`,
-      `<rect x="${-w / 2}" y="-30" width="${w}" height="7" rx="2" fill="#ddd5c2" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+      `<rect x="${-w / 2}" y="-30" width="${w}" height="7" rx="2" fill="${tokens.wood}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
       `<path d="M${-w / 2 + 8},-23 L${-w / 2 + 6},0 M${w / 2 - 8},-23 L${w / 2 - 6},0" stroke="${tokens.ink}" stroke-width="2.4" stroke-linecap="round"/>`,
       '</g>',
     ].join('');
@@ -269,12 +269,12 @@ const PARTS = {
     ];
     if (opts.left) {
       parts.push(
-        `<text x="${r(x + lx)}" y="${r(y + ly - 8)}" font-size="11" text-anchor="middle" fill="${tokens.ink}" font-family="LXGW WenKai, Kaiti SC, serif">${String(opts.left).replace(/</g, '&lt;')}</text>`,
+        `<text x="${r(x + lx)}" y="${r(y + ly - 8)}" font-size="11" text-anchor="middle" fill="${tokens.ink}" font-family='${fontStack}'>${escapeXml(opts.left)}</text>`,
       );
     }
     if (opts.right) {
       parts.push(
-        `<text x="${r(x + rx)}" y="${r(y + ry - 8)}" font-size="11" text-anchor="middle" fill="${tokens.ink}" font-family="LXGW WenKai, Kaiti SC, serif">${String(opts.right).replace(/</g, '&lt;')}</text>`,
+        `<text x="${r(x + rx)}" y="${r(y + ry - 8)}" font-size="11" text-anchor="middle" fill="${tokens.ink}" font-family='${fontStack}'>${escapeXml(opts.right)}</text>`,
       );
     }
     return { svg: parts.join(''), box: { x: x - 52, y: y - 66, w: 104, h: 66 } };
@@ -299,8 +299,8 @@ const PARTS = {
   chair(x, y, opts = {}) {
     const svg = [
       `<g transform="translate(${r(x)},${r(y)})">`,
-      `<rect x="-16" y="-26" width="32" height="8" rx="3" fill="#ddd5c2" stroke="${tokens.ink}" stroke-width="2"/>`,
-      `<rect x="-16" y="-52" width="32" height="28" rx="5" fill="#ddd5c2" stroke="${tokens.ink}" stroke-width="2"/>`,
+      `<rect x="-16" y="-26" width="32" height="8" rx="3" fill="${tokens.wood}" stroke="${tokens.ink}" stroke-width="2"/>`,
+      `<rect x="-16" y="-52" width="32" height="28" rx="5" fill="${tokens.wood}" stroke="${tokens.ink}" stroke-width="2"/>`,
       `<path d="M-14,-26 L-15,0 M14,-26 L15,0" stroke="${tokens.ink}" stroke-width="2.2" stroke-linecap="round"/>`,
       '</g>',
     ].join('');
@@ -311,7 +311,7 @@ const PARTS = {
     const svg = [
       `<g transform="translate(${r(x)},${r(y)})">`,
       `<path d="M-20,-26 L-16,-44 L16,-44 L20,-26 Z" fill="${tokens.paper}" stroke="${tokens.ink}" stroke-width="2"/>`,
-      `<rect x="-22" y="-26" width="44" height="6" rx="2" fill="#d7d4c9" stroke="${tokens.ink}" stroke-width="2"/>`,
+      `<rect x="-22" y="-26" width="44" height="6" rx="2" fill="${tokens.lineSoft}" stroke="${tokens.ink}" stroke-width="2"/>`,
       `<path d="M-13,-32 h26" stroke="${tokens.line}" stroke-width="1.4"/>`,
       '</g>',
     ].join('');
@@ -379,7 +379,7 @@ const PARTS = {
     const h = opts.h || 46;
     const svg = [
       `<g transform="translate(${r(x)},${r(y)})">`,
-      `<rect x="${-w / 2}" y="${-h}" width="${w}" height="${h}" fill="#eeede6" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+      `<rect x="${-w / 2}" y="${-h}" width="${w}" height="${h}" fill="${tokens.surface2}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
       `<path d="M${-w / 2},${-h * 0.66} H${w / 2} M${-w / 2},${-h * 0.33} H${w / 2}" stroke="${tokens.ink}" stroke-width="1.2" opacity=".45"/>`,
       `<path d="M${-w / 6},${-h} V${-h * 0.66} M${w / 6},${-h * 0.66} V${-h * 0.33} M${-w / 6},${-h * 0.33} V0" stroke="${tokens.ink}" stroke-width="1.2" opacity=".45"/>`,
       '</g>',
@@ -407,7 +407,7 @@ const PARTS = {
     const svg = [
       `<g transform="translate(${r(x)},${r(y)})">`,
       `<rect x="${-w / 2}" y="${-h}" width="${w}" height="${h}" rx="6" fill="${tokens.paper}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
-      `<rect x="${-w / 2 + 4}" y="${-h + 7}" width="${w - 8}" height="${h - 16}" rx="3" fill="#e9ecf3" stroke="${tokens.ink}" stroke-width="1.2"/>`,
+      `<rect x="${-w / 2 + 4}" y="${-h + 7}" width="${w - 8}" height="${h - 16}" rx="3" fill="${tokens.info}" stroke="${tokens.ink}" stroke-width="1.2"/>`,
       `<circle cx="0" cy="-4" r="2" fill="${tokens.ink}"/>`,
       '</g>',
     ].join('');
@@ -435,11 +435,11 @@ const PARTS = {
     const h = opts.h || 30;
     const svg = [
       `<g transform="translate(${r(x)},${r(y)})">`,
-      `<rect x="${-w / 2}" y="${-h}" width="${w}" height="${h}" rx="${h / 2}" fill="#fbfaf5" stroke="${tokens.ink}" stroke-width="2"/>`,
-      `<path d="M-6,0 L-2,8 L6,0" fill="#fbfaf5" stroke="${tokens.ink}" stroke-width="2" stroke-linejoin="round"/>`,
-      `<path d="M-2,0 L-2,7" stroke="#fbfaf5" stroke-width="2.4"/>`,
+      `<rect x="${-w / 2}" y="${-h}" width="${w}" height="${h}" rx="${h / 2}" fill="${tokens.paper}" stroke="${tokens.ink}" stroke-width="2"/>`,
+      `<path d="M-6,0 L-2,8 L6,0" fill="${tokens.paper}" stroke="${tokens.ink}" stroke-width="2" stroke-linejoin="round"/>`,
+      `<path d="M-2,0 L-2,7" stroke="" stroke-width="2.4"/>`,
       text
-        ? `<text x="0" y="${-h / 2 + 4}" font-size="11" text-anchor="middle" fill="${tokens.ink}" font-family="LXGW WenKai, Kaiti SC, serif">${escapeXml(text)}</text>`
+        ? `<text x="0" y="${-h / 2 + 4}" font-size="11" text-anchor="middle" fill="${tokens.ink}" font-family='${fontStack}'>${escapeXml(text)}</text>`
         : '',
       '</g>',
     ].join('');

@@ -16,6 +16,10 @@ export const tokens = {
   danger: figureColors.danger,
   relation3: figureColors.relation3,
   line: figureColors.lineStrong,
+  lineStrong: figureColors.lineStrong,
+  lineSoft: figureColors.line,
+  // 旧 hair 色 #2b2925 不在 theme.js 令牌表内，就近映射到 ink。
+  hair: figureColors.ink,
   muted: figureColors.inkFaint,
   inkSoft: figureColors.inkSoft,
   dot: figureColors.line,
@@ -27,7 +31,12 @@ export const tokens = {
   page: figureColors.paper,
 };
 
+// 字体栈按 THEME.md 分工：图内手写文字用 fontStack（--hand），
+// 衬线正文用 serifStack（--serif），界面小字用 sansStack（--sans）。
+// 三个栈都以霞鹜文楷 LXGW WenKai 兜底。渲染器不要再写死 font-family。
 export const fontStack = fonts.hand;
+export const serifStack = fonts.serif;
+export const sansStack = fonts.sans;
 
 export const metrics = {
   stroke: 2.4,
