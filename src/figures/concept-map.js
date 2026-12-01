@@ -8,6 +8,7 @@ const MARGIN = 26;
 const NODE_H = 40;
 const COL_GAP = 64;
 const ROW_GAP = 74;
+const ROW_BAND_GAP = 52;
 
 const EDGE_STYLES = [
   { color: tokens.ink, dash: null },
@@ -115,23 +116,33 @@ function layerPlacement(nodes, widths, layer) {
   const cols = Array.from({ length: colCount }, () => []);
   layer.forEach((l, i) => cols[l].push(i));
   const colW = cols.map((c) => Math.max(...c.map((i) => widths[i])));
-  const colX = [];
-  let acc = 0;
-  cols.forEach((c, j) => {
-    colX[j] = acc;
-    acc += colW[j] + COL_GAP;
-  });
-  const maxBlock = (Math.max(...cols.map((c) => c.length)) - 1) * ROW_GAP + NODE_H;
-  const centerY = maxBlock / 2;
+
+  // 单行过宽（长链）会摊成又扁又空的一条；折成每行 ≤3 列的蛇形网格，
+  // 奇数行右对齐、从右往左排，让行间连接是竖直的，不斜穿图心。
+  const singleRowW = colW.reduce((a, b) => a + b, 0) + COL_GAP * (colCount - 1);
+  const perRow = colCount > 4 && singleRowW > 620 ? 3 : colCount;
+  const slotW = Math.max(...colW) + COL_GAP;
+  const rows = [];
+  for (let s = 0; s < colCount; s += perRow) {
+    const idxs = [];
+    for (let c = s; c < Math.min(s + perRow, colCount); c += 1) idxs.push(c);
+    rows.push(idxs);
+  }
+
   const pos = new Map();
-  cols.forEach((c, j) => {
-    const block = (c.length - 1) * ROW_GAP;
-    c.forEach((nodeIndex, k) => {
-      pos.set(nodeIndex, {
-        cx: colX[j] + colW[j] / 2,
-        cy: centerY - block / 2 + k * ROW_GAP,
+  let rowTop = 0;
+  rows.forEach((idxs, ri) => {
+    const blockH = (Math.max(...idxs.map((c) => cols[c].length)) - 1) * ROW_GAP + NODE_H;
+    const centerY = rowTop + blockH / 2;
+    idxs.forEach((c, j) => {
+      const slot = ri % 2 === 0 ? j : (perRow - 1) - j;
+      const cx = slot * slotW + Math.max(...colW) / 2;
+      const sub = (cols[c].length - 1) * ROW_GAP;
+      cols[c].forEach((nodeIndex, k) => {
+        pos.set(nodeIndex, { cx, cy: centerY - sub / 2 + k * ROW_GAP });
       });
     });
+    rowTop += blockH + ROW_BAND_GAP;
   });
   return pos;
 }
