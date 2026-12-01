@@ -267,12 +267,13 @@
         <span class="label-caption">备份与缓存</span>
         <div class="row">
           <button id="backup" type="button">下载备份</button>
+          <button id="backup-redacted" class="ghost" type="button">下载脱敏备份（可外发）</button>
           <button id="restore-btn" class="ghost" type="button">恢复备份</button>
           <button id="cache-info" class="ghost" type="button">查看缓存</button>
           <button id="cache-clear" class="ghost" type="button">清理缓存</button>
           <input type="file" id="restore-file" accept=".json" hidden />
         </div>
-        <p class="hint" id="backup-msg">备份包含 key、任务、合集和生成记录。服务每次启动也会自动备份一份，存在 .data/backups。</p>
+        <p class="hint" id="backup-msg">完整备份包含 key、任务、合集和生成记录，只放本机；「脱敏备份」清掉了所有密钥，可以发给别人排障。服务每次启动也会自动备份一份，存在 .data/backups。</p>
         <p class="hint" id="cache-msg"></p>
       </details>
     </div>

@@ -62,7 +62,7 @@ npm start
 
 数据都在 `.data/` 下：`config.json`（key 与模型设置）、`jobs/`（任务快照，含理解/讲稿/图）、`books/`（合集结构）、`cache/`（模型结果缓存）。单机单用户，用 JSON 文件就够了；等到要多用户、上万本书、全文检索时再换数据库。
 
-服务每次启动会把 `config.json`、`jobs/` 和 `books/` 备份到 `.data/backups/`，保留最近 10 份。设置页也可以手动下载 / 恢复备份（合集和任务都会恢复）。
+服务每次启动会把 `config.json`、`jobs/` 和 `books/` 备份到 `.data/backups/`，保留最近 10 份。设置页也可以手动下载 / 恢复备份（合集和任务都会恢复）；「下载脱敏备份」会清掉所有密钥，可以放心发给别人排障。
 
 支持的服务商：OpenAI、Anthropic、Google Gemini、DeepSeek、Kimi、智谱 GLM、通义千问、MiniMax、硅基流动、OpenRouter、**OpenCode Go**、OpenCode、**OpenDesign**、Ollama，以及任意 OpenAI 兼容服务。点「刷新列表」可以直接从服务商拉取全部可用模型（OpenRouter 一个 key 就能列出几百个；OpenCode / OpenCode Go 会自动过滤出支持 Chat Completions 的那些）。
 
@@ -156,8 +156,10 @@ node scripts/sample-trajectory.js
 ## 跑起来
 
 ```bash
-node --test            # 45 条单元测试
+node --test            # 65 条单元与接口测试
 node scripts/check.js  # 两篇示例长文、24 张图的遮挡与指向校验
+node scripts/check-figure-sync.js         # 图型在注册表/菜单/规则/白名单间的一致性
+node scripts/visual-review-ab.js          # 视觉审稿实测（只读，加 --yes 才调模型）
 node scripts/build.js  # 生成两版 HTML
 bash scripts/pdf.sh    # 导出两版 PDF
 node scripts/preview.js chapter01-study 5 7   # 只看某几节

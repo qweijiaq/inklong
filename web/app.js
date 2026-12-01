@@ -1072,15 +1072,20 @@ $('#refresh-models').addEventListener('click', async () => {  const p = provider
   }
 });
 
-$('#backup').addEventListener('click', () => {
+function downloadBackup(redact) {
   const a = document.createElement('a');
-  a.href = '/api/backup';
-  a.download = 'illustrated-book-backup.json';
+  a.href = redact ? '/api/backup?redact=1' : '/api/backup';
+  a.download = `illustrated-book-backup${redact ? '-redacted' : ''}.json`;
   document.body.appendChild(a);
   a.click();
   a.remove();
-  $('#backup-msg').textContent = '已开始下载。放到别的目录再存一份更保险。';
-});
+  $('#backup-msg').textContent = redact
+    ? '脱敏备份已开始下载（不含任何密钥），可以安全地发给别人排障。'
+    : '已开始下载完整备份。含 key，只放本机，别外发。';
+}
+$('#backup').addEventListener('click', () => downloadBackup(false));
+const backupRedactedBtn = $('#backup-redacted');
+if (backupRedactedBtn) backupRedactedBtn.addEventListener('click', () => downloadBackup(true));
 
 $('#restore-btn').addEventListener('click', () => $('#restore-file').click());
 
@@ -1382,7 +1387,7 @@ function showBookResult(book, partial = false) {
   const box = $('#result');
   box.hidden = false;
   const stats = book.stats
-    ? `模型调用 ${book.stats.calls} 次${book.stats.input ? ` · 输入 ${book.stats.input} tokens · 输出 ${book.stats.output} tokens` : ''}`
+    ? `模型调用 ${book.stats.calls} 次${book.stats.http && book.stats.http !== book.stats.calls ? ` · 实际请求 ${book.stats.http} 次（含重试）` : ''}${book.stats.input ? ` · 输入 ${book.stats.input} tokens · 输出 ${book.stats.output} tokens` : ''}`
     : '';
   const dup = book.duplicates?.length ? `<p class="hint">发现 ${book.duplicates.length} 处跨篇重复，可在「编辑」里查看。</p>` : '';
   const chapters = book.chapters || [];
@@ -1398,7 +1403,7 @@ function showBookResult(book, partial = false) {
             return `<div class="usage-row">
               <span class="usage-name">${escText(c.title)}</span>
               <span class="usage-bar"><i style="width:${pct}%"></i></span>
-              <span class="usage-num">${st.calls || 0} 次${st.input ? ` · ${Math.round(st.input / 1000)}k in` : ''}</span>
+              <span class="usage-num">${st.calls || 0} 次${st.http && st.http !== st.calls ? `（${st.http} 请求）` : ''}${st.input ? ` · ${Math.round(st.input / 1000)}k in` : ''}</span>
             </div>`;
           })
           .join('')}
@@ -2320,26 +2325,41 @@ async function loadEditor(jobId) {
     box.innerHTML = '<p class="hint">还没有生成过长文。</p>';
     return;
   }
+  const loaded = await loadEditorContent(job, gen);
+  if (!loaded) return;
+  renderEditorBlocks(job, loaded.content, loaded.figs);
+  const duplicatesDone = await loadEditorDuplicates(gen);
+  if (!duplicatesDone) return;
+  setPreview(job.urls?.study || job.url);
+}
+
+// 拉取正文与插图数据，并设置编辑器状态（含跨篇重复所需上下文）。
+// 返回 null 表示代际已过期或内容加载失败，调用方须直接丢弃本次渲染。
+async function loadEditorContent(job, gen) {
+  const box = $('#edit-blocks');
   const [content, figs] = await Promise.all([
     api(`/api/job/${job.id}/content`).catch(() => null),
     api(`/api/job/${job.id}/figures`).catch(() => null),
   ]);
-  if (gen !== editorGen) return;
+  if (gen !== editorGen) return null;
   if (!content) {
     box.innerHTML = '<p class="hint">加载失败。</p>';
-    return;
+    return null;
   }
   state.editingJob = job.id;
   state.editingUrl = job.urls?.study || job.url;
   state.dirty = false;
   $('#save-all').textContent = '保存并重排';
   await fillEditTargets(job.id);
-  if (gen !== editorGen) return;
+  if (gen !== editorGen) return null;
   const sel = $('#edit-target');
   state.editingBook = sel?.selectedOptions?.[0]?.dataset?.book || null;
   $('#edit-book-title').value = content.title || job.title || '';
+  return { content, figs };
+}
 
-  box.innerHTML = content.blocks
+function editorBlockHtml(content, figs) {
+  return content.blocks
     .map((b, i) => {
       const f = figs?.figures?.[i];
       return `<div class="edit-block${f?.locked ? ' is-locked' : ''}" data-i="${i}">
@@ -2367,6 +2387,11 @@ async function loadEditor(jobId) {
       </div>`;
     })
     .join('');
+}
+
+function renderEditorBlocks(job, content, figs) {
+  const box = $('#edit-blocks');
+  box.innerHTML = editorBlockHtml(content, figs);
 
   box.querySelectorAll('[data-alt]').forEach((btn) =>
     btn.addEventListener('click', () => openAlternatives(job.id, btn)),
@@ -2381,60 +2406,65 @@ async function loadEditor(jobId) {
   });
 
   renderFigureOverview(job.id, content, figs);
+}
 
-  if (state.editingBook) {
-    const book = await api(`/api/book/${state.editingBook}`).catch(() => null);
-    if (gen !== editorGen) return;
-    const strip = $('#dup-strip');
-    state.duplicates = book?.duplicates || [];
-    if (book && book.duplicates?.length) {
-      strip.hidden = false;
-      strip.innerHTML = `<b>跨篇重复</b>${book.duplicates
-        .map(
-          (d, i) => `<p>《${escText(d.a)}》 ↔ 《${escText(d.b)}》：${escText(d.text)}
+// 拉取当前合集的跨篇重复并渲染重复提示条。
+// 返回 false 表示代际已过期，调用方须跳过后续步骤。
+async function loadEditorDuplicates(gen) {
+  if (!state.editingBook) {
+    $('#dup-strip').hidden = true;
+    return true;
+  }
+  const book = await api(`/api/book/${state.editingBook}`).catch(() => null);
+  if (gen !== editorGen) return false;
+  const strip = $('#dup-strip');
+  state.duplicates = book?.duplicates || [];
+  if (book && book.duplicates?.length) {
+    strip.hidden = false;
+    strip.innerHTML = `<b>跨篇重复</b>${book.duplicates
+      .map(
+        (d, i) => `<p>《${escText(d.a)}》 ↔ 《${escText(d.b)}》：${escText(d.text)}
             <button data-goto="${escText(d.a)}">看 A</button><button data-goto="${escText(d.b)}">看 B</button>
             <button data-merge-index="${i}">合并</button></p>`,
-        )
-        .join('')}`;
-      strip.querySelectorAll('[data-goto]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const ch = (book.chapters || []).find((c) => c.title === btn.dataset.goto && c.jobId);
-          if (ch) loadEditor(ch.jobId);
-        });
+      )
+      .join('')}`;
+    strip.querySelectorAll('[data-goto]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const ch = (book.chapters || []).find((c) => c.title === btn.dataset.goto && c.jobId);
+        if (ch) loadEditor(ch.jobId);
       });
-      strip.querySelectorAll('[data-merge-index]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const d = state.duplicates[Number(btn.dataset.mergeIndex)];
-          if (!d) return;
-          if (!(await uiConfirm(`从《${d.b}》删除重复观点「${d.text}」，保留《${d.a}》的版本？`))) return;
-          btn.disabled = true;
-          btn.textContent = '合并中…';
-          try {
-            await api(`/api/book/${state.editingBook}/dedupe`, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify(d),
-            });
-            const current = state.editingJob;
-            await loadEditor(current);
-            const fresh = await api(`/api/book/${state.editingBook}`).catch(() => null);
-            if (fresh?.url) setPreview(fresh.url);
-            $('#save-msg').textContent = '已合并重复观点，合集已重排。';
-          } catch (err) {
-            uiToast(err.message, 'error');
-            btn.disabled = false;
-            btn.textContent = '合并';
-          }
-        });
-      });
-    } else {
-      strip.hidden = true;
-    }
+    });
+    strip.querySelectorAll('[data-merge-index]').forEach((btn) => {
+      btn.addEventListener('click', () => mergeDuplicateClick(btn));
+    });
   } else {
-    $('#dup-strip').hidden = true;
+    strip.hidden = true;
   }
+  return true;
+}
 
-  setPreview(job.urls?.study || job.url);
+async function mergeDuplicateClick(btn) {
+  const d = state.duplicates[Number(btn.dataset.mergeIndex)];
+  if (!d) return;
+  if (!(await uiConfirm(`从《${d.b}》删除重复观点「${d.text}」，保留《${d.a}》的版本？`))) return;
+  btn.disabled = true;
+  btn.textContent = '合并中…';
+  try {
+    await api(`/api/book/${state.editingBook}/dedupe`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(d),
+    });
+    const current = state.editingJob;
+    await loadEditor(current);
+    const fresh = await api(`/api/book/${state.editingBook}`).catch(() => null);
+    if (fresh?.url) setPreview(fresh.url);
+    $('#save-msg').textContent = '已合并重复观点，合集已重排。';
+  } catch (err) {
+    uiToast(err.message, 'error');
+    btn.disabled = false;
+    btn.textContent = '合并';
+  }
 }
 
 async function openAlternatives(jobId, btn) {
@@ -2599,10 +2629,8 @@ function shelfActions(it) {
     </div></details>`;
 }
 
-async function renderShelf() {
-  const data = await api('/api/state').catch(() => null);
-  if (!data) return;
-
+// 书架：由 jobs 生成的条目（含排序，保持同合集内章节顺序）。
+function shelfJobItems(data) {
   const bookById = new Map((data.library || []).map((b) => [b.id, b]));
   const jobItems = data.jobs.flatMap((j) => {
     const parentBook = j.bookId ? bookById.get(j.bookId) : null;
@@ -2648,7 +2676,11 @@ async function renderShelf() {
     if (a.parentBookId && a.parentBookId === b.parentBookId) return a.bookOrder - b.bookOrder;
     return 0;
   });
+  return jobItems;
+}
 
+// 书架：out 目录文件条目，按已展示 URL 去重。
+function shelfFileItems(data, jobItems) {
   const shownUrls = new Set(jobItems.map((i) => i.url).filter(Boolean));
   for (const b of data.library || []) {
     for (const c of b.chapterJobs || []) {
@@ -2657,7 +2689,7 @@ async function renderShelf() {
       shownUrls.add(`/out/generated-${c.id}-commute.html`);
     }
   }
-  const fileItems = (data.files || [])
+  return (data.files || [])
     .filter((f) => !shownUrls.has(f.url))
     .map((f) => ({
       title: `${f.title} · ${f.kind === 'study' ? '网页长文' : '旧版通勤'}`,
@@ -2665,8 +2697,11 @@ async function renderShelf() {
       tag: '文件',
       pages: '',
     }));
+}
 
-  const items = [
+// 书架：合集与示例书条目。
+function shelfBookItems(data) {
+  return [
     ...(data.library || []).map((b) => ({
       title: `《${b.title}》`,
       url: b.url || '',
@@ -2676,7 +2711,7 @@ async function renderShelf() {
       tag: '合集',
       pages:
         b.status === 'done'
-          ? `${b.chapters} 篇${b.sections ? ` · ${b.sections} 节` : ''}${b.stats ? ` · ${b.stats.calls} 次 · ${Math.round(((b.stats.input || 0) + (b.stats.output || 0)) / 1000)}k tokens` : ''}`
+          ? `${b.chapters} 篇${b.sections ? ` · ${b.sections} 节` : ''}${b.stats ? ` · ${b.stats.http && b.stats.http !== b.stats.calls ? `${b.stats.http} 请求` : `${b.stats.calls} 次`} · ${Math.round(((b.stats.input || 0) + (b.stats.output || 0)) / 1000)}k tokens` : ''}`
           : `${b.current || 0}/${b.chapters}${b.stage ? ` · ${b.stage}` : ''}`,
     })),
     ...data.books.map((b) => ({
@@ -2685,52 +2720,46 @@ async function renderShelf() {
       tag: '示例',
       pages: '',
     })),
-    ...jobItems,
-    ...fileItems,
   ];
+}
 
+function filterShelfItems(items) {
   const query = String(state.shelfQuery || '').trim().toLowerCase();
-  const filtered = query
+  return query
     ? items.filter((it) =>
         `${it.title || ''} ${it.group || ''} ${it.pages || ''}`.toLowerCase().includes(query),
       )
     : items;
+}
 
-  if (filtered.length === 0) {
-    $('#shelf').innerHTML = `<li><span class="hint">${
-      items.length === 0 ? '还没有生成过内容。去「生成」页上传文本，或打开一篇示例长文。' : '没有匹配的长文。'
-    }</span></li>`;
-    return;
-  }
-
-  $('#shelf').innerHTML = filtered
-    .map((it) =>
-      it.running
-        ? `<li>
+// 单条书架记录的 <li> 模板。
+function shelfItemCard(it) {
+  return it.running
+    ? `<li>
             <span class="name">${escText(it.title)}</span>
             <span class="meta">${escText(it.stage || '')}</span>
             <span class="tag done">进行中</span>
             <button class="mini" data-running="${it.id}">查看进度</button>
           </li>`
-        : it.draft
-        ? `<li>
+    : it.draft
+    ? `<li>
             <span class="name">${escText(it.title)}</span>
             <span class="tag">待确认</span>
             <button class="mini" data-draft="${it.id}">继续提纲</button>
           </li>`
-        : it.brief
-        ? `<li>
+    : it.brief
+    ? `<li>
             <span class="name">${escText(it.title)}</span>
             <span class="tag">资料</span>
             <button class="mini" data-brief="${it.id}">查看简报</button>
           </li>`
-        : it.error
-        ? `<li>
+    : it.error
+    ? `<li>
             <span class="name">${escText(it.title)}</span>
             <span class="tag error">中断</span>
             <button class="mini" data-resume="${it.id}">继续</button>
           </li>`
-        : `<li>
+    : `<li>
             <span class="name">${escText(it.title)}${it.group ? `<span class="meta"> · ${escText(it.group)}</span>` : ''}</span>
             <span class="meta">${escText(it.pages)}</span>
             <span class="tag done">${escText(it.tag)}</span>
@@ -2741,191 +2770,178 @@ async function renderShelf() {
                 ? shelfActions(it)
                 : ''
             }
-          </li>`,
-    )
-    .join('');
+          </li>`;
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-draft]')
-    .forEach((btn) =>
-      btn.addEventListener('click', async () => {
-        const job = await api(`/api/job/${btn.dataset.draft}`).catch(() => null);
-        if (!job) return;
-        switchTab('make');
-        showOutline(job, job.title || '未命名');
-      }),
-    );
+async function shelfDraftClick(btn) {
+  const job = await api(`/api/job/${btn.dataset.draft}`).catch(() => null);
+  if (!job) return;
+  switchTab('make');
+  showOutline(job, job.title || '未命名');
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-brief]')
-    .forEach((btn) =>
-      btn.addEventListener('click', async () => {
-        const job = await api(`/api/job/${btn.dataset.brief}`).catch(() => null);
-        if (!job) return;
-        switchTab('make');
-        showTopicBrief(job);
-      }),
-    );
+async function shelfBriefClick(btn) {
+  const job = await api(`/api/job/${btn.dataset.brief}`).catch(() => null);
+  if (!job) return;
+  switchTab('make');
+  showTopicBrief(job);
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-figjob]')
-    .forEach((btn) =>
-      btn.addEventListener('click', () => {
-        switchTab('edit');
-        loadEditor(btn.dataset.figjob);
-      }),
-    );
+function shelfFigjobClick(btn) {
+  switchTab('edit');
+  loadEditor(btn.dataset.figjob);
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-running]')
-    .forEach((btn) =>
-      btn.addEventListener('click', async () => {
-        const job = await api(`/api/job/${btn.dataset.running}`).catch(() => null);
-        if (!job) return;
-        switchTab('make');
-        showRunning(job, 'job', job.title);
-        await pollJob(job.id, job.title).catch((err) => uiToast(err.message, 'error'));
-      }),
-    );
+async function shelfRunningClick(btn) {
+  const job = await api(`/api/job/${btn.dataset.running}`).catch(() => null);
+  if (!job) return;
+  switchTab('make');
+  showRunning(job, 'job', job.title);
+  await pollJob(job.id, job.title).catch((err) => uiToast(err.message, 'error'));
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-watch-book]')
-    .forEach((btn) =>
-      btn.addEventListener('click', async () => {
-        const book = await api(`/api/book/${btn.dataset.watchBook}`).catch(() => null);
-        if (!book) return;
-        switchTab('make');
-        showRunning(
-          { id: book.id, title: book.title, current: book.current, chapters: book.total, stage: book.stage },
-          'book',
-          book.title,
-        );
-        await pollBook(book.id, book.title).catch((err) => uiToast(err.message, 'error'));
-      }),
-    );
+async function shelfWatchBookClick(btn) {
+  const book = await api(`/api/book/${btn.dataset.watchBook}`).catch(() => null);
+  if (!book) return;
+  switchTab('make');
+  showRunning(
+    { id: book.id, title: book.title, current: book.current, chapters: book.total, stage: book.stage },
+    'book',
+    book.title,
+  );
+  await pollBook(book.id, book.title).catch((err) => uiToast(err.message, 'error'));
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-regen-job]')
-    .forEach((btn) =>
-      btn.addEventListener('click', async () => {
-        const scope = btn.dataset.scope;
-        if (!(await uiConfirm(scope === 'all' ? '重新生成会重新理解原文并重写讲稿，会消耗较多 token。继续？' : '重新配图会重新调用模型生成插图。继续？'))) return;
-        const label = btn.textContent;
-        btn.disabled = true;
-        btn.textContent = '处理中…';
-        try {
-          await api(`/api/job/${btn.dataset.regenJob}/regenerate`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ scope }),
-          });
-          switchTab('make');
-          await pollJob(btn.dataset.regenJob, '');
-        } catch (err) {
-          uiToast(err.message, 'error');
-          btn.disabled = false;
-          btn.textContent = label;
-        }
-      }),
-    );
+async function shelfRegenJobClick(btn) {
+  const scope = btn.dataset.scope;
+  if (!(await uiConfirm(scope === 'all' ? '重新生成会重新理解原文并重写讲稿，会消耗较多 token。继续？' : '重新配图会重新调用模型生成插图。继续？'))) return;
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '处理中…';
+  try {
+    await api(`/api/job/${btn.dataset.regenJob}/regenerate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ scope }),
+    });
+    switchTab('make');
+    await pollJob(btn.dataset.regenJob, '');
+  } catch (err) {
+    uiToast(err.message, 'error');
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-del-job], [data-del-book]')
-    .forEach((btn) =>
-      btn.addEventListener('click', async () => {
-        const isBook = Boolean(btn.dataset.delBook);
-        const id = btn.dataset.delBook || btn.dataset.delJob;
-        const ok = await uiConfirm(
-          `删除${isBook ? '这个合集' : '这一篇'}？相关文件和快照会一起删掉，不能撤销。`,
-          { danger: true },
-        );
-        if (!ok) return;
-        btn.disabled = true;
-        btn.textContent = '删除中…';
-        try {
-          await api(`/api/${isBook ? 'book' : 'job'}/${id}`, { method: 'DELETE' });
-          uiToast('已删除');
-          await loadState().catch(() => {});
-          renderShelf();
-        } catch (err) {
-          uiToast(err.message, 'error');
-          btn.disabled = false;
-          btn.textContent = isBook ? '删除合集' : '删除';
-        }
-      }),
-    );
+async function shelfDeleteClick(btn) {
+  const isBook = Boolean(btn.dataset.delBook);
+  const id = btn.dataset.delBook || btn.dataset.delJob;
+  const ok = await uiConfirm(
+    `删除${isBook ? '这个合集' : '这一篇'}？相关文件和快照会一起删掉，不能撤销。`,
+    { danger: true },
+  );
+  if (!ok) return;
+  btn.disabled = true;
+  btn.textContent = '删除中…';
+  try {
+    await api(`/api/${isBook ? 'book' : 'job'}/${id}`, { method: 'DELETE' });
+    uiToast('已删除');
+    await loadState().catch(() => {});
+    renderShelf();
+  } catch (err) {
+    uiToast(err.message, 'error');
+    btn.disabled = false;
+    btn.textContent = isBook ? '删除合集' : '删除';
+  }
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-resume-book]')
-    .forEach((btn) =>
-      btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        btn.textContent = '继续中…';
-        try {
-          await api(`/api/book/${btn.dataset.resumeBook}/resume`, { method: 'POST' });
-          switchTab('make');
-          await pollBook(btn.dataset.resumeBook);
-        } catch (err) {
-          uiToast(err.message, 'error');
-          btn.disabled = false;
-          btn.textContent = '继续';
-        }
-      }),
-    );
+async function shelfResumeBookClick(btn) {
+  btn.disabled = true;
+  btn.textContent = '继续中…';
+  try {
+    await api(`/api/book/${btn.dataset.resumeBook}/resume`, { method: 'POST' });
+    switchTab('make');
+    await pollBook(btn.dataset.resumeBook);
+  } catch (err) {
+    uiToast(err.message, 'error');
+    btn.disabled = false;
+    btn.textContent = '继续';
+  }
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-export-folio]')
-    .forEach((btn) =>
-      btn.addEventListener('click', () =>
-        downloadFolioLayout(btn, { bookId: btn.dataset.exportFolio }, `book-${btn.dataset.exportFolio}-folio-layout.zip`),
-      ),
-    );
+function shelfExportFolioClick(btn) {
+  downloadFolioLayout(btn, { bookId: btn.dataset.exportFolio }, `book-${btn.dataset.exportFolio}-folio-layout.zip`);
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-publish-folio-layout]')
-    .forEach((btn) =>
-      btn.addEventListener('click', () => publishToFolio(btn, btn.dataset.publishFolioLayout, true)),
-    );
+function shelfPublishFolioLayoutClick(btn) {
+  publishToFolio(btn, btn.dataset.publishFolioLayout, true);
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-publish-folio]')
-    .forEach((btn) =>
-      btn.addEventListener('click', () => publishToFolio(btn, btn.dataset.publishFolio)),
-    );
+function shelfPublishFolioClick(btn) {
+  publishToFolio(btn, btn.dataset.publishFolio);
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-export-md]')
-    .forEach((btn) =>
-      btn.addEventListener('click', () =>
-        downloadMarkdown(btn, { bookId: btn.dataset.exportMd }, `book-${btn.dataset.exportMd}-markdown.zip`),
-      ),
-    );
+function shelfExportMdClick(btn) {
+  downloadMarkdown(btn, { bookId: btn.dataset.exportMd }, `book-${btn.dataset.exportMd}-markdown.zip`);
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-export-md-job]')
-    .forEach((btn) =>
-      btn.addEventListener('click', () =>
-        downloadMarkdown(btn, { jobId: btn.dataset.exportMdJob }, `chapter-${btn.dataset.exportMdJob}-markdown.zip`),
-      ),
-    );
+function shelfExportMdJobClick(btn) {
+  downloadMarkdown(btn, { jobId: btn.dataset.exportMdJob }, `chapter-${btn.dataset.exportMdJob}-markdown.zip`);
+}
 
-  $('#shelf')
-    .querySelectorAll('[data-resume]')
-    .forEach((btn) =>
-      btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        btn.textContent = '继续中…';
-        try {
-          await api(`/api/job/${btn.dataset.resume}/resume`, { method: 'POST' });
-          switchTab('make');
-          await pollJob(btn.dataset.resume, '');
-        } catch (err) {
-          uiToast(err.message, 'error');
-          btn.disabled = false;
-          btn.textContent = '继续';
-        }
-      }),
-    );
+async function shelfResumeClick(btn) {
+  btn.disabled = true;
+  btn.textContent = '继续中…';
+  try {
+    await api(`/api/job/${btn.dataset.resume}/resume`, { method: 'POST' });
+    switchTab('make');
+    await pollJob(btn.dataset.resume, '');
+  } catch (err) {
+    uiToast(err.message, 'error');
+    btn.disabled = false;
+    btn.textContent = '继续';
+  }
+}
+
+function bindShelfEvents() {
+  const shelf = $('#shelf');
+  const on = (sel, fn) =>
+    shelf.querySelectorAll(sel).forEach((btn) => btn.addEventListener('click', () => fn(btn)));
+
+  on('[data-draft]', shelfDraftClick);
+  on('[data-brief]', shelfBriefClick);
+  on('[data-figjob]', shelfFigjobClick);
+  on('[data-running]', shelfRunningClick);
+  on('[data-watch-book]', shelfWatchBookClick);
+  on('[data-regen-job]', shelfRegenJobClick);
+  on('[data-del-job], [data-del-book]', shelfDeleteClick);
+  on('[data-resume-book]', shelfResumeBookClick);
+  on('[data-export-folio]', shelfExportFolioClick);
+  on('[data-publish-folio-layout]', shelfPublishFolioLayoutClick);
+  on('[data-publish-folio]', shelfPublishFolioClick);
+  on('[data-export-md]', shelfExportMdClick);
+  on('[data-export-md-job]', shelfExportMdJobClick);
+  on('[data-resume]', shelfResumeClick);
+}
+
+async function renderShelf() {
+  const data = await api('/api/state').catch(() => null);
+  if (!data) return;
+
+  const jobItems = shelfJobItems(data);
+  const items = [...shelfBookItems(data), ...jobItems, ...shelfFileItems(data, jobItems)];
+  const filtered = filterShelfItems(items);
+
+  if (filtered.length === 0) {
+    $('#shelf').innerHTML = `<li><span class="hint">${
+      items.length === 0 ? '还没有生成过内容。去「生成」页上传文本，或打开一篇示例长文。' : '没有匹配的长文。'
+    }</span></li>`;
+    return;
+  }
+
+  $('#shelf').innerHTML = filtered.map((it) => shelfItemCard(it)).join('');
+
+  bindShelfEvents();
 }
 
 $('#save-all').addEventListener('click', saveEditor);
