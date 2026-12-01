@@ -20,6 +20,19 @@ async function api(path, options) {
   return data;
 }
 
+// 所有 ui-select 共享一个 document 级点击代理，避免每个实例 addEventListener 泄漏
+const openSelects = new Set();
+function closeAllOpenSelects() {
+  for (const close of [...openSelects]) {
+    if (!close._host || !close._host.isConnected) {
+      openSelects.delete(close);
+      continue;
+    }
+    close();
+  }
+}
+document.addEventListener('click', closeAllOpenSelects);
+
 function makeSelect(host, { items, value, onChange, label, search: withSearch = true }) {
   host.classList.add('ui-select');
   host.innerHTML = `
@@ -40,6 +53,7 @@ function makeSelect(host, { items, value, onChange, label, search: withSearch = 
   let list = items || [];
   let current = value;
   if (label) btn.setAttribute('aria-label', label);
+  if (host.id) btn.id = `${host.id}-btn`;
 
   const labelOf = (v) => (list.find((i) => i.value === v) || {}).label;
   const filtered = () => {
@@ -69,13 +83,20 @@ function makeSelect(host, { items, value, onChange, label, search: withSearch = 
   }
 
   function close() {
+    if (menu.hidden) {
+      openSelects.delete(close);
+      return;
+    }
     menu.hidden = true;
     btn.setAttribute('aria-expanded', 'false');
+    openSelects.delete(close);
   }
+  close._host = host;
 
   function open() {
-    document.querySelectorAll('.ui-select__menu').forEach((m) => (m.hidden = true));
+    closeAllOpenSelects();
     menu.hidden = false;
+    openSelects.add(close);
     btn.setAttribute('aria-expanded', 'true');
     search.value = '';
     renderOptions();
@@ -128,8 +149,6 @@ function makeSelect(host, { items, value, onChange, label, search: withSearch = 
       btn.focus();
     }
   });
-
-  document.addEventListener('click', close);
 
   host._set = (nextItems, nextValue) => {
     list = nextItems;
@@ -188,10 +207,13 @@ function upgradeAllSelects(root = document) {
   root.querySelectorAll?.('select:not([data-upgraded])').forEach(upgradeSelect);
 }
 
+// 只处理新增节点、且仅在子树里真的有 select 时才扫描（动态模板注入的 select 需要升级）
 new MutationObserver((records) => {
   for (const record of records) {
     for (const node of record.addedNodes) {
-      if (node.nodeType === 1) upgradeAllSelects(node);
+      if (node.nodeType !== 1) continue;
+      if (!node.matches?.('select') && !node.querySelector?.('select')) continue;
+      upgradeAllSelects(node);
     }
   }
 }).observe(document.body, { childList: true, subtree: true });
@@ -238,7 +260,8 @@ function showModal({ title, message, kicker = '提示', okText = '确定', cance
         finish(false);
       } else if (e.key === 'Enter' && document.activeElement !== cancel) {
         e.preventDefault();
-        finish(true);
+        // 危险操作（删除等）不允许 Enter 直接确认，必须显式点击（或空格）
+        if (!danger) finish(true);
       } else if (e.key === 'Tab') {
         // 简单焦点陷阱：只在弹窗内的两个按钮之间循环
         const focusables = [ok, cancel].filter((el) => el && !el.hidden);
@@ -278,6 +301,44 @@ function uiToast(message, type = 'ok') {
     el.classList.remove('is-on');
     setTimeout(() => { el.hidden = true; }, 180);
   }, 2800);
+}
+
+// URL 插值防护：拒绝 javascript:/data:/vbscript: 之类协议
+function safeHref(url) {
+  const s = String(url == null ? '' : url).trim();
+  if (!s) return '';
+  const squashed = s.replace(/[\s\x00-\x1f]+/g, '');
+  if (/^(javascript|data|vbscript):/i.test(squashed)) return '';
+  return s;
+}
+
+function openExternal(url) {
+  const href = safeHref(url);
+  if (href) window.open(href, '_blank', 'noopener');
+  return Boolean(href);
+}
+
+// 弹层焦点陷阱：与 ui-modal 内的 Tab 循环同思路，按面板收集可聚焦元素
+function makeFocusTrap(panel) {
+  return (e) => {
+    if (e.key !== 'Tab' || panel.hidden) return;
+    const items = [...panel.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]')]
+      .filter((el) => el.offsetWidth || el.offsetHeight || el === document.activeElement);
+    if (items.length === 0) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (!panel.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    } else if (e.shiftKey && active === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 }
 
 let trajectoryEditId = null;
@@ -447,6 +508,7 @@ function bindTrajectoryEditor() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !root.hidden) closeTrajectoryEditor();
   });
+  document.addEventListener('keydown', makeFocusTrap(root));
 }
 
 document.addEventListener('click', (e) => {
@@ -455,12 +517,20 @@ document.addEventListener('click', (e) => {
 });
 
 let verifyJobId = null;
+let verifyAbort = null;
+let verifyBusy = false;
+
+function setVerifyBusy(busy) {
+  verifyBusy = busy;
+  const title = $('#verify-title');
+  if (title) title.textContent = busy ? '核对中…（可能要一两分钟）' : '用参考资料核对';
+}
 
 function verifyReportHtml(report) {
   if (!report) return '';
   const items = (report.issues || []).map((x) => `<div class="verify-issue">
     <div class="verify-issue__head">
-      <b>第 ${x.stop || '?'} 站</b>
+      <b>第 ${escText(x.stop || '?')} 站</b>
       <span class="verify-verdict" data-v="${escText(x.verdict)}">${x.verdict === 'contradicted' ? '与资料矛盾' : '资料未支持'}</span>
     </div>
     <p>${escText(x.claim)}</p>
@@ -474,6 +544,12 @@ async function openVerifyPanel(id) {
   try {
     const job = await api(`/api/job/${id}`);
     verifyJobId = id;
+    if (!verifyBusy) {
+      const runBtn = $('#verify-run');
+      runBtn.disabled = false;
+      runBtn.textContent = '开始核查';
+      setVerifyBusy(false);
+    }
     $('#verify-url').value = job.sourceUrl || '';
     $('#verify-source').value = job.sourceText || '';
     $('#verify-msg').textContent = job.verifyReport ? `上次核查：${job.verifyReport.issues?.length || 0} 处问题` : '';
@@ -487,6 +563,7 @@ async function openVerifyPanel(id) {
 }
 
 function closeVerifyPanel() {
+  if (verifyBusy && verifyAbort) verifyAbort.abort();
   $('#verify-panel').hidden = true;
   document.body.classList.remove('modal-open');
   verifyJobId = null;
@@ -499,23 +576,44 @@ async function runVerify() {
   btn.disabled = true;
   btn.textContent = '核查中…';
   msg.textContent = '正在抓取链接、读参考资料，可能需要一两分钟…';
+  verifyAbort = new AbortController();
+  const jobId = verifyJobId;
+  setVerifyBusy(true);
   try {
-    const data = await api(`/api/job/${verifyJobId}/verify`, {
+    const data = await api(`/api/job/${jobId}/verify`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ sourceText: $('#verify-source').value, url: $('#verify-url').value.trim() }),
+      signal: verifyAbort.signal,
     });
+    const panelOpen = !$('#verify-panel').hidden && verifyJobId === jobId;
     if (data.needsSources) {
-      msg.textContent = data.message;
+      if (panelOpen) msg.textContent = data.message;
+      else uiToast(`核查未完成：${data.message}`, 'error');
       return;
     }
-    msg.textContent = `已核对 ${data.report.checked} 站`;
-    $('#verify-result').innerHTML = verifyReportHtml(data.report);
+    const checked = data.report?.checked ?? '?';
+    const issues = data.report?.issues?.length || 0;
+    if (panelOpen) {
+      msg.textContent = `已核对 ${checked} 站`;
+      $('#verify-result').innerHTML = verifyReportHtml(data.report);
+    } else {
+      uiToast(`核查完成：已核对 ${checked} 站，发现 ${issues} 处问题`, issues ? 'error' : 'ok');
+    }
   } catch (err) {
-    msg.textContent = err.message;
+    if (err && err.name === 'AbortError') {
+      uiToast('核查已取消', 'error');
+      return;
+    }
+    if (!$('#verify-panel').hidden) msg.textContent = err.message;
+    else uiToast(`核查失败：${err.message}`, 'error');
   } finally {
-    btn.disabled = false;
-    btn.textContent = '开始核查';
+    setVerifyBusy(false);
+    verifyAbort = null;
+    if ($('#verify-panel') && !$('#verify-panel').hidden) {
+      btn.disabled = false;
+      btn.textContent = '开始核查';
+    }
   }
 }
 
@@ -528,6 +626,7 @@ function bindVerifyPanel() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !root.hidden) closeVerifyPanel();
   });
+  document.addEventListener('keydown', makeFocusTrap(root));
 }
 
 document.addEventListener('click', (e) => {
@@ -543,7 +642,30 @@ function providerById(id) {
   return state.providers.find((p) => p.id === id) || state.providers[0];
 }
 
+function currentTabName() {
+  // 注意：edit 页没有对应的 .tab 按钮，高亮在 panel 上，这里以 panel 为准
+  return $('.panel.active')?.id?.replace(/^tab-/, '') || 'make';
+}
+
 function switchTab(name, { push = true } = {}) {
+  const from = currentTabName();
+  // 离开编辑器且有未保存修改：先走确认，确认「放弃并切换」之后才清 dirty
+  if (from === 'edit' && name !== 'edit' && state.dirty) {
+    uiConfirm('编辑器里有未保存的修改，切换会丢弃这些修改。确认切换？', {
+      okText: '放弃并切换',
+      cancelText: '留下保存',
+      danger: true,
+    }).then((ok) => {
+      if (!ok) {
+        // 若是 hash/前进后退触发的切换被拒绝，把地址恢复到原页签
+        if (!push && location.hash !== `#${from}`) history.replaceState({ tab: from }, '', `#${from}`);
+        return;
+      }
+      state.dirty = false;
+      switchTab(name, { push });
+    });
+    return;
+  }
   $$('.tab').forEach((t) => {
     const active = t.dataset.tab === name;
     t.classList.toggle('active', active);
@@ -565,8 +687,8 @@ const MODE_COPY = {
   trajectory: {
     kicker: '一条线',
     title: '先给这条线一个主题',
-    action: '先做一条线的选题单',
-    note: '先生成选题单，确认事实和角度后，再决定站数和配色。不会直接消耗整篇长文的费用。',
+    action: '先做知识简报',
+    note: '先生成知识简报，确认事实和角度后，再决定站数和配色。不会直接消耗整篇长文的费用。',
   },
   longform: {
     kicker: '一篇长文',
@@ -648,7 +770,7 @@ function updateGenerateState() {
   const builtin = state.source === 'builtin';
   const topic = state.source === 'topic';
   btn.disabled = builtin || topic;
-  btn.textContent = builtin ? '示例长文无需生成' : topic ? '用上面的「先做选题单」' : '开始生成';
+  btn.textContent = builtin ? '示例长文无需生成' : topic ? '用上面的「先做知识简报」' : '开始生成';
   updateModelHint();
 }
 
@@ -866,7 +988,7 @@ async function publishToQiniu(id, btn) {
     const res = await api(`/api/job/${id}/publish/qiniu`, { method: 'POST' });
     try { await navigator.clipboard.writeText(res.url); } catch {}
     uiToast('已发布，链接已复制');
-    window.open(res.url, '_blank', 'noopener');
+    openExternal(res.url);
     renderShelf();
   } catch (err) {
     uiAlert(err.message);
@@ -1051,7 +1173,7 @@ $('#open-book').addEventListener('click', async () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ source: 'builtin', bookId: ui.book._value() }),
     });
-    window.open(res.url, '_blank');
+    openExternal(res.url);
   } catch (err) {
     uiToast(err.message, 'error');
   }
@@ -1099,6 +1221,7 @@ function uploadIngest(file, onProgress) {
 $('#file').addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
+  e.target.value = ''; // 允许重选同一个文件再次触发 change
   $('#file-name').textContent = file.name;
   if (!$('#title').value) $('#title').value = file.name.replace(/\.[^.]+$/, '');
   $('#chapter-box').hidden = true;
@@ -1151,27 +1274,43 @@ function showLog(lines) {
   el.scrollTop = el.scrollHeight;
 }
 
+// 统一的二进制导出通道：网络错误也转成可读 message，调用方只需 catch
+async function apiBlob(path, options) {
+  let res;
+  try {
+    res = await fetch(path, options);
+  } catch {
+    throw new Error('网络错误：导出请求没有到达本地服务');
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || `导出失败 ${res.status}`);
+  }
+  return res;
+}
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 async function downloadMarkdown(btn, payload, filename) {
   const label = btn.textContent;
   btn.disabled = true;
   btn.textContent = '导出中…';
   try {
-    const res = await fetch('/api/export/markdown', {
+    const res = await apiBlob('/api/export/markdown', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || '导出失败');
-    }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(await res.blob(), filename);
     btn.textContent = '已导出';
     setTimeout(() => {
       btn.disabled = false;
@@ -1189,22 +1328,12 @@ async function downloadFolioLayout(btn, payload, filename) {
   btn.disabled = true;
   btn.textContent = '导出中…';
   try {
-    const res = await fetch('/api/export/folio', {
+    const res = await apiBlob('/api/export/folio', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || '导出失败');
-    }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(await res.blob(), filename);
     btn.textContent = '已导出';
     setTimeout(() => {
       btn.disabled = false;
@@ -1229,7 +1358,7 @@ async function publishToFolio(btn, bookId, layout = false) {
     });
     btn.textContent = res.mode === 'series' ? '已建系列' : layout ? '已建布局草稿' : '已建草稿';
     const openUrl = res.mode === 'series' ? res.seriesUrl || res.items?.[0]?.url : res.url;
-    if (openUrl) window.open(openUrl, '_blank');
+    openExternal(openUrl);
     setTimeout(() => {
       btn.disabled = false;
       btn.textContent = label;
@@ -1290,7 +1419,7 @@ function showBookResult(book, partial = false) {
     <div class="ver-list">
       <div class="ver-item">
         <div class="ver-name">合集<span>${chapters.length} 篇</span></div>
-        ${book.url ? `<button class="primary" data-open="${book.url}">打开</button>` : ''}
+        ${book.url && safeHref(book.url) ? `<button class="primary" data-open="${escText(safeHref(book.url))}">打开</button>` : ''}
       </div>
     </div>
     <div class="row" style="margin-top:12px">
@@ -1322,7 +1451,10 @@ function showBookResult(book, partial = false) {
     }
   });
   box.querySelectorAll('[data-open]').forEach((b) =>
-    b.addEventListener('click', () => window.open(b.dataset.open, '_blank')),
+    b.addEventListener('click', () => {
+      const href = safeHref(b.dataset.open);
+      if (href) window.open(href, '_blank', 'noopener');
+    }),
   );
   box.querySelectorAll('[data-export-md]').forEach((b) =>
     b.addEventListener('click', () => downloadMarkdown(b, { bookId: b.dataset.exportMd }, `book-${b.dataset.exportMd}-markdown.zip`)),
@@ -1339,21 +1471,9 @@ function showBookResult(book, partial = false) {
     b.addEventListener('click', () => publishToFolio(b, b.dataset.publishFolioLayout, true)),
   );
   box.querySelectorAll('[data-export-book]').forEach((b) =>
-    b.addEventListener('click', async () => {
-      const res = await fetch('/api/export', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ bookId: b.dataset.exportBook }),
-      });
-      if (!res.ok) return uiToast('导出失败', 'error');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `book-${b.dataset.exportBook}.zip`;
-      a.click();
-      URL.revokeObjectURL(url);
-    }),
+    b.addEventListener('click', () =>
+      downloadWebPackage({ bookId: b.dataset.exportBook }, `book-${b.dataset.exportBook}.zip`, b),
+    ),
   );
 }
 
@@ -1365,22 +1485,12 @@ async function downloadXhsZip(id, btn) {
   }
   uiToast('正在生成 18 张 3:4 卡片，约 15 秒');
   try {
-    const res = await fetch('/api/export/xhs', {
+    const res = await apiBlob('/api/export/xhs', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ id, count: 18 }),
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || '导出失败');
-    }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `xhs-${id}.zip`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(await res.blob(), `xhs-${id}.zip`);
     const cards = res.headers.get('x-xhs-cards') || '18';
     uiToast(`已导出 ${cards} 张，解开 ZIP 直接上传`);
   } catch (err) {
@@ -1394,27 +1504,49 @@ async function downloadXhsZip(id, btn) {
 }
 
 async function downloadTrajectoryZip(id) {
-  const res = await fetch('/api/export/trajectory', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ id }),
-  });
-  if (!res.ok) return uiAlert('导出失败');
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `trajectory-${id}.zip`;
-  a.click();
-  URL.revokeObjectURL(url);
-  uiToast('网页包已开始下载');
+  try {
+    const res = await apiBlob('/api/export/trajectory', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    downloadBlob(await res.blob(), `trajectory-${id}.zip`);
+    uiToast('网页包已开始下载');
+  } catch (err) {
+    uiAlert(err.message);
+  }
+}
+
+async function downloadWebPackage(payload, filename, btn) {
+  const label = btn?.textContent || '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '导出中…';
+  }
+  try {
+    const res = await apiBlob('/api/export', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    downloadBlob(await res.blob(), filename);
+    if (btn) btn.textContent = '已导出';
+  } catch (err) {
+    uiToast(err.message, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  }
 }
 
 function showTrajectoryResult(job, title) {
   const box = $('#result');
   box.hidden = false;
   revealResult();
-  const url = job.urls?.story || job.urls?.doc || job.urls?.study;
+  const url = safeHref(job.urls?.story || job.urls?.doc || job.urls?.study);
+  const qiniuHref = safeHref(job.qiniuUrl);
   const theme = job.trajectory?.theme || 'terracotta';
   const themeNames = { terracotta: '陶土橙', indigo: '靛蓝', jade: '玉绿', crimson: '绯红' };
   box.innerHTML = `<h3>《${escText(job.title || title || '长图轨迹')}》轨迹长图好了</h3>
@@ -1422,8 +1554,8 @@ function showTrajectoryResult(job, title) {
     <div class="ver-list">
       <div class="ver-item">
         <div class="ver-name">长图轨迹<span>${job.sections || 0} 站</span></div>
-        ${url ? `<button class="primary" data-open="${url}">打开长图</button>` : ''}
-        ${job.qiniuUrl ? `<a class="text-btn" href="${job.qiniuUrl}" target="_blank" rel="noopener">七牛链接</a>` : ''}
+        ${url ? `<button class="primary" data-open="${escText(url)}">打开长图</button>` : ''}
+        ${qiniuHref ? `<a class="text-btn" href="${escText(qiniuHref)}" target="_blank" rel="noopener">七牛链接</a>` : ''}
       </div>
     </div>
     <div class="row" style="margin-top:12px">
@@ -1436,11 +1568,14 @@ function showTrajectoryResult(job, title) {
     </div>
     ${
       job.trajectoryCheck && !job.trajectoryCheck.ok
-        ? `<div class="review"><b>自检</b>${job.trajectoryCheck.issues.map((x) => `<p>${x.stop ? `第 ${x.stop} 站 · ` : ''}${escText(x.message)}</p>`).join('')}</div>`
+        ? `<div class="review"><b>自检</b>${job.trajectoryCheck.issues.map((x) => `<p>${x.stop ? `第 ${escText(x.stop)} 站 · ` : ''}${escText(x.message)}</p>`).join('')}</div>`
         : ''
     }`;
   box.querySelectorAll('[data-open]').forEach((b) =>
-    b.addEventListener('click', () => window.open(b.dataset.open, '_blank')),
+    b.addEventListener('click', () => {
+      const href = safeHref(b.dataset.open);
+      if (href) window.open(href, '_blank', 'noopener');
+    }),
   );
   box.querySelectorAll('[data-export-traj]').forEach((b) =>
     b.addEventListener('click', () => downloadTrajectoryZip(b.dataset.exportTraj)),
@@ -1477,7 +1612,7 @@ function showResult(job, title) {
   box.hidden = false;
   revealResult();
   const bookTitle = job.title || title || '未命名长文';
-  const rows = [['网页长文', job.urls?.doc || job.urls?.study, job.sections]];
+  const rows = [['网页长文', safeHref(job.urls?.doc || job.urls?.study), job.sections]];
   box.innerHTML = `<h3>《${escText(bookTitle)}》生成好了</h3>
     <p class="hint">先通读一遍，重点看图有没有和文字对不上。</p>
     ${job.truncated ? '<p class="hint">正文超过 6 万字，本次只使用了前 6 万字。</p>' : ''}
@@ -1486,7 +1621,7 @@ function showResult(job, title) {
         .map(
           ([name, url, sections]) => `<div class="ver-item">
             <div class="ver-name">${name}<span>${sections || ''} 节</span></div>
-            <button class="primary" data-open="${url}">打开</button>
+            ${url ? `<button class="primary" data-open="${escText(url)}">打开</button>` : ''}
           </div>`,
         )
         .join('')}
@@ -1511,24 +1646,15 @@ function showResult(job, title) {
         ${job.claims.map((c) => `<p>#${c.index} ${c.verdict === 'wrong' ? '可能讲错' : '原文未提'}：${escText(c.note)}</p>`).join('')}
       </div>` : ''}`;
   box.querySelectorAll('[data-open]').forEach((b) =>
-    b.addEventListener('click', () => window.open(b.dataset.open, '_blank')),
+    b.addEventListener('click', () => {
+      const href = safeHref(b.dataset.open);
+      if (href) window.open(href, '_blank', 'noopener');
+    }),
   );
   box.querySelectorAll('[data-export]').forEach((b) =>
-    b.addEventListener('click', async () => {
-      const res = await fetch('/api/export', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: b.dataset.export }),
-      });
-      if (!res.ok) return uiToast('导出失败', 'error');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `book-${b.dataset.export}.zip`;
-      a.click();
-      URL.revokeObjectURL(url);
-    }),
+    b.addEventListener('click', () =>
+      downloadWebPackage({ id: b.dataset.export }, `book-${b.dataset.export}.zip`, b),
+    ),
   );
   box.querySelectorAll('[data-regen]').forEach((b) =>
     b.addEventListener('click', async () => {
@@ -1554,20 +1680,23 @@ function showResult(job, title) {
   );
 }
 
-const polling = new Set();
+const polling = new Map();
 
+// 复用同一 promise：重复调用不会提前 resolve 造成“误判完成”
 function pollJob(id, title) {
   const key = `job:${id}`;
-  if (polling.has(key)) return Promise.resolve();
-  polling.add(key);
-  return pollJobInner(id, title).finally(() => polling.delete(key));
+  if (polling.has(key)) return polling.get(key);
+  const p = pollJobInner(id, title).finally(() => polling.delete(key));
+  polling.set(key, p);
+  return p;
 }
 
 function pollBook(bookId, title = '') {
   const key = `book:${bookId}`;
-  if (polling.has(key)) return Promise.resolve();
-  polling.add(key);
-  return pollBookInner(bookId, title).finally(() => polling.delete(key));
+  if (polling.has(key)) return polling.get(key);
+  const p = pollBookInner(bookId, title).finally(() => polling.delete(key));
+  polling.set(key, p);
+  return p;
 }
 
 function showRunning(target, kind, title) {
@@ -1918,7 +2047,7 @@ $('#generate').addEventListener('click', async () => {
       body: JSON.stringify({ source: 'text', title, text, style: $('#figure-style')?.value || 'standard' }),
     });
     if (res.done) {
-      window.open(res.url, '_blank');
+      openExternal(res.url);
     } else {
       if (res.truncated) showLog(['正文超过 6 万字，只使用前 6 万字。']);
       showRunning({ id: res.jobId, title, stage: '准备' }, 'job', title);
@@ -2108,7 +2237,7 @@ function renderFigureOverview(jobId, content, figs) {
       return `<div class="fig-ov-card${locked ? ' locked' : ''}${passed ? ' passed' : ''}" data-ov-card="${i}">
         <div class="fig-ov-thumb">${fig?.svg || '<span class="hint">这一节没有图</span>'}</div>
         <div class="fig-ov-head">
-          <b>${String(i + 1).padStart(2, '0')} · ${fig?.type || '无图'}${fig?.variant ? ` · ${fig.variant}` : ''}</b>
+          <b>${String(i + 1).padStart(2, '0')} · ${escText(fig?.type || '无图')}${fig?.variant ? ` · ${escText(fig.variant)}` : ''}</b>
           ${locked ? '<span class="tag done">锁定</span>' : ''}
           ${passed ? '<span class="tag done">通过</span>' : ''}
         </div>
@@ -2175,10 +2304,14 @@ function renderFigureOverview(jobId, content, figs) {
   );
 }
 
+let editorGen = 0;
+
 async function loadEditor(jobId) {
+  const gen = ++editorGen;
   const box = $('#edit-blocks');
   box.innerHTML = '<p class="hint">加载中…</p>';
   const job = jobId ? await api(`/api/job/${jobId}`).catch(() => null) : await latestJob();
+  if (gen !== editorGen) return;
   if (!job) {
     box.innerHTML = '<p class="hint">还没有生成过长文。</p>';
     return;
@@ -2187,6 +2320,7 @@ async function loadEditor(jobId) {
     api(`/api/job/${job.id}/content`).catch(() => null),
     api(`/api/job/${job.id}/figures`).catch(() => null),
   ]);
+  if (gen !== editorGen) return;
   if (!content) {
     box.innerHTML = '<p class="hint">加载失败。</p>';
     return;
@@ -2196,6 +2330,7 @@ async function loadEditor(jobId) {
   state.dirty = false;
   $('#save-all').textContent = '保存并重排';
   await fillEditTargets(job.id);
+  if (gen !== editorGen) return;
   const sel = $('#edit-target');
   state.editingBook = sel?.selectedOptions?.[0]?.dataset?.book || null;
   $('#edit-book-title').value = content.title || job.title || '';
@@ -2204,7 +2339,7 @@ async function loadEditor(jobId) {
     .map((b, i) => {
       const f = figs?.figures?.[i];
       return `<div class="edit-block${f?.locked ? ' is-locked' : ''}" data-i="${i}">
-        <h3>观点 ${String(i + 1).padStart(2, '0')}${f?.type ? ` · ${f.type}` : ''}${f?.variant ? ` · ${f.variant}` : ''}${f?.locked ? ' · 已锁定' : ''}</h3>
+        <h3>观点 ${String(i + 1).padStart(2, '0')}${f?.type ? ` · ${escText(f.type)}` : ''}${f?.variant ? ` · ${escText(f.variant)}` : ''}${f?.locked ? ' · 已锁定' : ''}</h3>
         <div class="edit-body">
           <div class="edit-text">
             ${editField('标题', 'title', b.title || '')}
@@ -2245,6 +2380,7 @@ async function loadEditor(jobId) {
 
   if (state.editingBook) {
     const book = await api(`/api/book/${state.editingBook}`).catch(() => null);
+    if (gen !== editorGen) return;
     const strip = $('#dup-strip');
     state.duplicates = book?.duplicates || [];
     if (book && book.duplicates?.length) {
@@ -2320,7 +2456,7 @@ async function openAlternatives(jobId, btn) {
     alts.innerHTML = res.alternatives
       .map(
         (a, k) => `<div class="alt">
-          <div class="hint">候选 ${k + 1} · ${a.type}</div>
+          <div class="hint">候选 ${k + 1} · ${escText(a.type)}</div>
           <div>${a.svg}</div>
           <button class="primary" data-pick="${index}:${k}">用这张</button>
         </div>`,
@@ -2592,10 +2728,10 @@ async function renderShelf() {
           </li>`
         : `<li>
             <span class="name">${escText(it.title)}${it.group ? `<span class="meta"> · ${escText(it.group)}</span>` : ''}</span>
-            <span class="meta">${it.pages}</span>
-            <span class="tag done">${it.tag}</span>
-            ${it.url ? `<a class="open-work" href="${it.url}" target="_blank">打开</a>` : ''}
-            ${it.qiniuUrl ? `<a class="open-work" href="${it.qiniuUrl}" target="_blank" rel="noopener">七牛链接</a>` : ''}
+            <span class="meta">${escText(it.pages)}</span>
+            <span class="tag done">${escText(it.tag)}</span>
+            ${it.url && safeHref(it.url) ? `<a class="open-work" href="${escText(safeHref(it.url))}" target="_blank" rel="noopener">打开</a>` : ''}
+            ${it.qiniuUrl && safeHref(it.qiniuUrl) ? `<a class="open-work" href="${escText(safeHref(it.qiniuUrl))}" target="_blank" rel="noopener">七牛链接</a>` : ''}
             ${
               it.id
                 ? shelfActions(it)
@@ -2807,6 +2943,7 @@ $('#edit-book-title').addEventListener('input', markEditorDirty);
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
     e.preventDefault();
+    if (currentTabName() !== 'edit') return;
     if (state.editingJob && !$('#save-all').disabled) $('#save-all').click();
   }
 });
@@ -3007,13 +3144,27 @@ bindTrajectoryEditor();
 bindVerifyPanel();
 setMode('trajectory');
 
-loadState().catch((err) => {
-  document.body.innerHTML = '';
-  const pre = document.createElement('pre');
-  pre.style.padding = '20px';
-  pre.textContent = `加载失败：${err.message}`;
-  document.body.append(pre);
-});
+function showStartupError(err) {
+  let card = $('#startup-error');
+  if (!card) {
+    card = document.createElement('div');
+    card.id = 'startup-error';
+    card.className = 'startup-error';
+    card.innerHTML = `<div class="startup-error__box" role="alert">
+      <h3>工作台没能加载</h3>
+      <p class="hint" id="startup-error-msg"></p>
+      <button class="primary" id="startup-retry" type="button">重试</button>
+    </div>`;
+    document.body.appendChild(card);
+  }
+  $('#startup-error-msg').textContent = `加载失败：${err?.message || err}。请确认本地服务已启动（node server.js），再点重试。`;
+  $('#startup-retry').onclick = () => {
+    loadState()
+      .then(() => card.remove())
+      .catch(showStartupError);
+  };
+}
+loadState().catch(showStartupError);
 
 const TABS = ['make', 'setup', 'shelf', 'edit'];
 const hash = location.hash.slice(1);

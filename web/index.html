@@ -13,10 +13,10 @@
     <span class="logo">图</span>
     <span class="brand-text"><strong>图解长文</strong><small>把复杂的事，做成一条线</small></span>
   </a>
-  <nav class="tabs" aria-label="主导航">
-    <button class="tab active" data-tab="make">创作</button>
-    <button class="tab" data-tab="shelf">作品</button>
-    <button class="tab" data-tab="setup">设置</button>
+  <nav class="tabs" aria-label="主导航" role="tablist">
+    <button class="tab active" data-tab="make" type="button" role="tab" aria-selected="true" aria-controls="tab-make">创作</button>
+    <button class="tab" data-tab="shelf" type="button" role="tab" aria-selected="false" aria-controls="tab-shelf">作品</button>
+    <button class="tab" data-tab="setup" type="button" role="tab" aria-selected="false" aria-controls="tab-setup">设置</button>
   </nav>
 </header>
 
@@ -64,7 +64,7 @@
       <div id="run-banner" class="draft-banner" role="status" hidden></div>
 
       <div id="src-builtin" class="example-box" hidden>
-        <label>已经有做好的长文，可以直接打开：</label>
+        <label for="book-select-btn">已经有做好的长文，可以直接打开：</label>
         <div id="book-select"></div>
         <button class="primary" id="open-book" type="button">打开这篇长文</button>
       </div>
@@ -101,7 +101,7 @@
                 <option value="6">短篇 · 6 节</option>
                 <option value="8">标准 · 8 节</option>
                 <option value="12" selected>长篇 · 12 节</option>
-                <option value="16">更長 · 16 节</option>
+                <option value="16">更长 · 16 节</option>
                 <option value="20">深度 · 20 节</option>
               </select>
             </div>
@@ -155,10 +155,10 @@
       </div>
 
       <div class="composer-actions">
-        <button class="primary big" id="start-topic" type="button">先做选题单</button>
+        <button class="primary big" id="start-topic" type="button">先做知识简报</button>
         <button class="primary big" id="generate" type="button">开始生成</button>
       </div>
-      <p class="hint composer-note" id="composer-note">先生成选题单，确认事实和角度后，再决定做成一条线还是一篇长文。不会直接消耗整篇长文的费用。</p>
+      <p class="hint composer-note" id="composer-note">先生成知识简报，确认事实和角度后，再决定做成一条线还是一篇长文。不会直接消耗整篇长文的费用。</p>
 
       <div class="result" id="result" aria-live="polite" hidden></div>
       <pre class="log" id="log" role="log" aria-live="polite" hidden></pre>
@@ -183,11 +183,11 @@
         <h2>模型</h2>
         <p class="hint">支持 OpenAI、Anthropic、Gemini、DeepSeek、Kimi、GLM、千问、MiniMax、硅基流动、OpenRouter、Ollama，以及任意 OpenAI 兼容服务。</p>
 
-        <label>服务商</label>
+        <label for="provider-btn">服务商</label>
         <div id="provider"></div>
         <p class="hint" id="provider-note"></p>
 
-        <label>模型</label>
+        <label for="model-select-btn">模型</label>
         <div class="row">
           <div id="model-select" style="flex:1 1 200px"></div>
           <input id="model-custom" class="ui-input" placeholder="自定义模型 id" aria-label="自定义模型 id" hidden />
@@ -251,7 +251,7 @@
         </select>
         <p class="hint" id="folio-state"></p>
 
-        <label>备份与缓存</label>
+        <span class="label-caption">备份与缓存</span>
         <div class="row">
           <button id="backup" type="button">下载备份</button>
           <button id="restore-btn" class="ghost" type="button">恢复备份</button>
@@ -271,7 +271,7 @@
       <div class="editor-layout">
         <div class="editor-left">
           <div class="editor-bar">
-            <select id="edit-target"></select>
+            <select id="edit-target" aria-label="选择要编辑的篇目"></select>
             <input id="edit-book-title" placeholder="篇标题" />
             <button class="primary" id="save-all" type="button">保存并重排</button>
             <button class="ghost" id="regen-chapter" type="button">重配本篇图</button>

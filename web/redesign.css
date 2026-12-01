@@ -11,7 +11,7 @@
 
 body {
   background:
-    radial-gradient(900px 500px at 15% -10%, rgba(47, 79, 158, .045), transparent 65%),
+    radial-gradient(900px 500px at 15% -10%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 65%),
     var(--paper);
 }
 
@@ -82,7 +82,7 @@ body {
   box-shadow: none;
   min-height: 34px;
 }
-.tab:hover { transform: none; background: rgba(255, 255, 255, .45); }
+.tab:hover { transform: none; background: color-mix(in srgb, var(--surface) 55%, transparent); }
 .tab.active {
   background: var(--surface);
   color: var(--ink);
@@ -155,7 +155,7 @@ body {
 }
 .mode-card.active {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), 0 10px 28px rgba(47, 79, 158, .10);
+  box-shadow: 0 0 0 1px var(--accent), 0 10px 28px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .mode-icon {
   width: 54px;
@@ -358,10 +358,37 @@ body {
 .log {
   margin-top: 18px;
   border-radius: 12px;
-  background: #24231f;
-  color: #ddd9cf;
+  background: var(--log-bg);
+  color: var(--log-ink);
   font-size: 11px;
 }
+
+/* 启动失败兜底卡片 */
+.startup-error {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--paper-deep) 78%, transparent);
+  backdrop-filter: blur(6px);
+}
+.startup-error__box {
+  max-width: 440px;
+  padding: 24px 26px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+.startup-error__box h3 {
+  margin: 0 0 8px;
+  font-family: var(--hand);
+  font-size: 21px;
+  font-weight: 500;
+}
+.startup-error__box .hint { margin: 0 0 16px; }
 
 /* 作品 */
 .works-head {

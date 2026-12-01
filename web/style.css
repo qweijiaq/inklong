@@ -31,6 +31,8 @@
   --sketch-sm: 9px 4px 8px 5px / 5px 8px 4px 9px;
   --shadow-sm: 2px 2px 0 rgba(30, 30, 26, 0.09);
   --shadow-md: 4px 4px 0 rgba(30, 30, 26, 0.11);
+  --log-bg: #24231f;
+  --log-ink: #ddd9cf;
 }
 
 * { box-sizing: border-box; }
@@ -115,7 +117,7 @@ main { max-width: 1320px; margin: 0 auto; padding: 26px 20px 60px; }
 
 h2 { font-family: var(--hand); font-weight: 500; font-size: 18px; margin: 0 0 12px; letter-spacing: .01em; }
 
-label { display: block; font-size: 12px; color: var(--ink-faint); margin: 14px 0 5px; letter-spacing: .06em; }
+label, .label-caption { display: block; font-size: 12px; color: var(--ink-faint); margin: 14px 0 5px; letter-spacing: .06em; }
 
 input, select, textarea {
   width: 100%;
@@ -761,7 +763,7 @@ button.primary.danger:hover { filter: brightness(.95); }
     --paper-deep: #161614;
     --surface: #21211e;
     --surface-2: #292824;
-    --surface-3: #35332e;
+    --surface-3: #34322c;
     --ink: #ebe8de;
     --ink-soft: #b5b1a5;
     --ink-faint: #979287;
@@ -773,5 +775,8 @@ button.primary.danger:hover { filter: brightness(.95); }
     --success: #8fb3a1;
     --danger: #e08173;
     --on-accent: #16161a;
+    /* 与 src/theme.js folioDark 对齐 */
+    --log-bg: #141312;
+    --log-ink: #d6d2c8;
   }
 }
