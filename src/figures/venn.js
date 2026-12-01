@@ -1,6 +1,6 @@
 import { tokens } from '../tokens.js';
 import { estimateTextWidth, plainText, r } from '../svg.js';
-import { checkOcclusion } from '../layout.js';
+import { checkOcclusion, rectsIntersect } from '../layout.js';
 import { decorateFigure, isFocused } from './decor.js';
 
 // 韦恩图：2～3 个手绘圆，交集区放共享项。
@@ -36,10 +36,13 @@ function sketchCircle(cx, cy, rad, { fill, fillOpacity = 1, stroke = tokens.ink,
   return `<path d="${d}" fill="${fill}" fill-opacity="${fillOpacity}" stroke="${stroke}" stroke-width="${width}" stroke-linejoin="round"/>`;
 }
 
-/** 居中堆叠一个文字块（标题 + 若干条目），返回可碰撞检测的节点盒。 */
+/** 居中堆叠一个文字块（标题 + 若干条目），返回可碰撞检测的节点盒。title 可为字符串或预折行数组。 */
 function textBlock(parts, nodes, cx, cy, { title, items, maxW, titleSize = 14, itemSize = 12, focused }) {
   const lines = [];
-  if (title) lines.push({ text: title, size: titleSize, weight: focused ? 600 : 'normal', fill: focused ? tokens.accent : tokens.ink });
+  const titles = Array.isArray(title) ? title : title ? [title] : [];
+  for (const t of titles) {
+    lines.push({ text: t, size: titleSize, weight: focused ? 600 : 'normal', fill: focused ? tokens.accent : tokens.ink });
+  }
   for (const it of items.slice(0, 4)) {
     lines.push({ text: `· ${it}`, size: itemSize, weight: 'normal', fill: tokens.inkSoft });
   }
@@ -51,9 +54,19 @@ function textBlock(parts, nodes, cx, cy, { title, items, maxW, titleSize = 14, i
     const y = cy - h / 2 + lineGap * (i + 0.72);
     parts.push(plainText(cx, y, l.text, { fontSize: l.size, fill: l.fill, weight: l.weight }));
   });
-  const box = { x: cx - w / 2, y: cy - h / 2, w, h, label: title || (items[0] || '') };
+  const box = { x: cx - w / 2, y: cy - h / 2, w, h, label: titles[0] || (items[0] || '') };
   nodes.push(box);
   return box;
+}
+
+/** 交集标签兜底排版：超宽先缩字号 12→10→9，再放不下折两行（lint 会要求 ≤6 字，这里兜住超长）。 */
+function fitOverlapTitle(text, budget) {
+  const chars = [...String(text)];
+  for (const size of [12, 10, 9]) {
+    if (estimateTextWidth(text, size) + 10 <= budget) return { lines: [String(text)], size };
+  }
+  const half = Math.ceil(chars.length / 2);
+  return { lines: [chars.slice(0, half).join(''), chars.slice(half).join('')], size: 10 };
 }
 
 export function renderVenn(spec) {
@@ -121,6 +134,9 @@ export function renderVenn(spec) {
     if (between.length < 2) continue;
     let px;
     let py;
+    let dirx = 0;
+    let diry = 0;
+    let maxPush = 0;
     if (between.length >= 3) {
       px = centroid.x;
       py = centroid.y;
@@ -133,20 +149,42 @@ export function renderVenn(spec) {
         px = mx;
         py = my;
       } else {
-        // 三圆时沿“背对质心”方向推到 r−d 之外，才真正落在两圆交集而不含第三圆。
-        const dirx = mx - centroid.x;
-        const diry = my - centroid.y;
+        // 三圆时沿“背对质心”方向推到 r−d 之外，才真正落在两圆交集而不含第三圆；
+        // 系数 0.66 让 pair 标签与质心处的三交集标签分得更开。
+        dirx = mx - centroid.x;
+        diry = my - centroid.y;
         const dl = Math.hypot(dirx, diry) || 1;
-        px = centroid.x + (dirx / dl) * rad * 0.62;
-        py = centroid.y + (diry / dl) * rad * 0.62;
+        dirx /= dl;
+        diry /= dl;
+        px = centroid.x + dirx * rad * 0.66;
+        py = centroid.y + diry * rad * 0.66;
+        maxPush = rad * 0.14;
       }
     }
     const focused = isFocused(spec, ov.label);
+    const budget = sets2 ? 112 : Math.min(112, Math.max(72, rad * (between.length >= 3 ? 0.55 : 0.6)));
+    const fit = fitOverlapTitle(String(ov.label || ''), budget);
+    const items = (Array.isArray(ov.items) ? ov.items.map(String) : []).slice(0, 2);
+    // 预估盒尺寸，若与已放标签相交则沿外推方向逐步挪开（挪出交集透镜前为止）。
+    const estW = Math.min(budget, Math.max(
+      ...fit.lines.map((t) => estimateTextWidth(t, fit.size)),
+      ...items.map((t) => estimateTextWidth(`· ${t}`, 11)),
+    ) + 10);
+    const estH = (fit.lines.length + items.length) * 18 + 4;
+    let pushed = 0;
+    while (
+      pushed < maxPush
+      && nodes.some((n) => rectsIntersect(n, { x: px - estW / 2, y: py - estH / 2, w: estW, h: estH }, 2))
+    ) {
+      px += dirx * 3;
+      py += diry * 3;
+      pushed += 3;
+    }
     textBlock(parts, nodes, px, py, {
-      title: String(ov.label || ''),
-      items: (Array.isArray(ov.items) ? ov.items.map(String) : []).slice(0, 2),
-      maxW: 112,
-      titleSize: 12,
+      title: fit.lines,
+      items,
+      maxW: budget,
+      titleSize: fit.size,
       itemSize: 11,
       focused,
     });

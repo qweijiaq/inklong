@@ -9,10 +9,17 @@ const PAD = 26;
 const RING = 50;
 const INNER_MIN_W = 190;
 
+// 层数越多，画布边距与每环外扩越收紧：外环利用率更高、整图不至于空旷。
+// 环带文字带（含 note）高约 38，ring ≥ 42 时相邻环文字带仍留 ≥4px 间隙。
+const padFor = (k) => (k >= 5 ? 14 : k === 4 ? 18 : PAD);
+const ringFor = (k) => (k >= 5 ? 42 : k === 4 ? 46 : RING);
+
 export function renderNested(spec) {
   const layers = (Array.isArray(spec.layers) ? spec.layers : []).slice(0, 5);
   if (layers.length < 3) throw new Error('嵌套层级至少需要三层');
   const k = layers.length;
+  const pad = padFor(k);
+  const ring = ringFor(k);
 
   const labelOf = (l) => String(typeof l === 'string' ? l : l?.label || '');
   const noteOf = (l) => String(typeof l === 'string' ? '' : l?.note || '');
@@ -21,8 +28,8 @@ export function renderNested(spec) {
   const innerNote = noteOf(layers[k - 1]);
   const innerW = Math.max(INNER_MIN_W, estimateTextWidth(innerLabel, 15) + 64);
   const innerH = innerNote ? 86 : 64;
-  const width = Math.ceil(innerW + RING * 2 * (k - 1)) + PAD * 2;
-  const height = Math.ceil(innerH + RING * 2 * (k - 1)) + PAD * 2;
+  const width = Math.ceil(innerW + ring * 2 * (k - 1)) + pad * 2;
+  const height = Math.ceil(innerH + ring * 2 * (k - 1)) + pad * 2;
   const cx = width / 2;
   const cy = height / 2;
 
@@ -33,8 +40,8 @@ export function renderNested(spec) {
   // 由外向内画环带：越深一档底色越暖一档，形成“往里走”的层次。
   layers.forEach((layer, i) => {
     const depth = k - 1 - i;
-    const w = innerW + RING * 2 * depth;
-    const h = innerH + RING * 2 * depth;
+    const w = innerW + ring * 2 * depth;
+    const h = innerH + ring * 2 * depth;
     const x = cx - w / 2;
     const y = cy - h / 2;
     const label = labelOf(layer);

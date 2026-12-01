@@ -104,13 +104,34 @@ export function renderCausalChain(spec) {
         `<path d="M${r(x2)},${r(y2)} L${r(hx)},${r(y2 - 5)} M${r(x2)},${r(y2)} L${r(hx)},${r(y2 + 5)}" fill="none" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>`,
       );
       if (e.note) {
-        const c = chipLabel((x1 + x2) / 2, y1 - 20, e.note, {
-          fontSize: 10,
-          fill: color,
-        });
+        // 边注 chip：优先悬在连线上方且与画布上缘留 PAD；顶边了就把空带下移（压线、再下线）；
+        // 仍放不下（超宽）就截短文字到画布放得下。
+        const cx = (x1 + x2) / 2;
+        const makeChip = (text, cy) => {
+          const w = estimateTextWidth(text, 10) + 14;
+          const x = Math.min(Math.max(cx, PAD + w / 2), Math.max(PAD + w / 2, width - PAD - w / 2));
+          return chipLabel(x, cy, text, { fontSize: 10, fill: color });
+        };
+        const fits = (box) => box.y >= PAD && box.y + box.h <= height - PAD && box.x >= PAD && box.x + box.w <= width - PAD;
+        // 首选悬在连线上方且与画布上缘至少留 PAD；被顶住就整排下移找空带（压线、再下线）。
+        const yOptions = [Math.max(y1 - 20, PAD + 9), y1, y1 + 20];
+        let chip = null;
+        for (const cy of yOptions) {
+          const c = makeChip(String(e.note), cy);
+          if (fits(c.box)) { chip = c; break; }
+        }
+        if (!chip) {
+          let chars = [...String(e.note)];
+          while (chars.length > 1) {
+            chars = chars.slice(0, -1);
+            const c = makeChip(`${chars.join('')}…`, yOptions[1]);
+            if (fits(c.box)) { chip = c; break; }
+          }
+          chip = chip || makeChip(`${chars.join('')}…`, yOptions[1]);
+        }
         // 边注要压在节点之上：先收集，节点画完再补
-        noteChips.push(c.svg);
-        texts.push({ ...c.box, cover: true });
+        noteChips.push(chip.svg);
+        texts.push({ ...chip.box, cover: true });
       }
     } else {
       // 跨行：从 a 底出发，走行间隙的竖-横-竖折线到 b 顶

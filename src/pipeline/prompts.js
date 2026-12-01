@@ -202,6 +202,8 @@ export const FIGURE_MENU = `
 - compare：对比。字段 left:{title,items[],tone}, right:{title,items[],tone}。variant: columns（左右两栏，默认）/ scale（天平式对照，tone=highlight 的一边会被突出）/ stacked（上下两卡，讲时间先后、改进前后）/ table（表格式双卡，对比项 3 条以上更整齐）。
 - timeline：时间线。字段 events:[{at,label}]。variant: horizontal（横向时间轴，默认）/ vertical（纵向里程碑）。
 - quantity：数量图。字段 bars:[{at,value,label?,emphasis?}]。variant: bars（柱状图，默认）/ line（折线趋势）。
+- pyramid：金字塔（层层递进）。字段 levels:[{label,note?}] 由宽到窄 2～6 层，最底层是基础、最顶层是结果；讲「积累/递进/优先级堆叠」。variant 留空。
+- funnel：漏斗（逐层筛选）。字段 levels:[{label,note?}] 由宽到窄 2～6 层，每层可写 note 标数量或转化率；讲「转化/流失/筛选收窄」。variant 留空。
 - architecture：架构 / 分层 / 模块关系图。字段 nodes:[{id,label,group?,note?}], edges:[{from,to,label?}]。group 相同的节点会排在同一列；variant: columns（默认）/ layers。
 - sequence：时序图。字段 actors:[{id,label}], messages:[{from,to,label,dashed?}]。适合 React 生命周期、请求链路、调度顺序；variant: vertical。
 - state-machine：状态机 / 状态转移。字段 states:[{id,label}], transitions:[{from,to,label?}]。variant: grid（默认）/ cycle（环形）。
