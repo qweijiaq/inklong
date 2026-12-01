@@ -40,6 +40,44 @@ export function lintFigure(fig, block) {
     if (!fig.yAxis?.top || !fig.yAxis?.bottom) issues.push('四象限缺少纵轴标签');
   }
 
+  if (fig.type === 'venn') {
+    const sets = Array.isArray(fig.sets) ? fig.sets : [];
+    if (sets.length < 2) issues.push('韦恩图至少要有两组集合');
+    if (sets.length > 3) issues.push('韦恩图最多三组集合，再多就看不懂交集了');
+    for (const s of sets) {
+      if (!String(s?.label || '').trim()) issues.push('韦恩图每组集合必须有名称');
+    }
+    for (const ov of Array.isArray(fig.overlaps) ? fig.overlaps : []) {
+      if (!Array.isArray(ov?.between) || ov.between.length < 2) {
+        issues.push('韦恩图交集必须写明是哪几组（between）');
+      }
+    }
+  }
+
+  if (fig.type === 'swimlane') {
+    const lanes = Array.isArray(fig.lanes) ? fig.lanes : [];
+    if (lanes.length < 2 || lanes.length > 4) issues.push('泳道图要 2～4 条泳道，多了排不下');
+    const stepCount = lanes.reduce((n, l) => n + (Array.isArray(l?.steps) ? l.steps.length : 0), 0);
+    if (stepCount === 0) issues.push('泳道图没有任何步骤');
+    if (stepCount > 12) issues.push('泳道图步骤总数超过 12，请拆成两张图');
+    for (const l of lanes) {
+      if (!String(l?.label || '').trim()) issues.push('泳道必须写名称（角色/系统）');
+    }
+  }
+
+  if (fig.type === 'nested') {
+    const layers = Array.isArray(fig.layers) ? fig.layers : [];
+    if (layers.length < 3 || layers.length > 5) issues.push('嵌套层级要 3～5 层');
+    const inner = layers[layers.length - 1];
+    const innerLabel = String(typeof inner === 'string' ? inner : inner?.label || '').trim();
+    if (!innerLabel) issues.push('嵌套图最内层必须有标签');
+    const focus = String(fig.focus || '').trim();
+    if (!focus) issues.push('嵌套图必须用 focus 标出最内层');
+    else if (innerLabel && !(focus === innerLabel || focus.includes(innerLabel) || innerLabel.includes(focus))) {
+      issues.push('嵌套图的 focus 必须写最内层的标签，读者才知道核心是什么');
+    }
+  }
+
   if (fig.type === 'infographic' && !fig.syntax && !fig.svg) {
     issues.push('信息图没有语法内容');
   }

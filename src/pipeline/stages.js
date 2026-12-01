@@ -267,6 +267,9 @@ function firstFocus(fig) {
   if (fig.type === 'tree') return fig.root?.label || '';
   if (fig.type === 'pyramid' || fig.type === 'funnel') return fig.levels?.[0]?.label || '';
   if (fig.type === 'scene') return fig.panels?.[0]?.actor?.label || fig.panels?.[0]?.caption || '';
+  if (fig.type === 'venn') return fig.sets?.[0]?.label || '';
+  if (fig.type === 'swimlane') return fig.lanes?.[0]?.label || '';
+  if (fig.type === 'nested') return fig.layers?.[fig.layers.length - 1]?.label || '';
   return '';
 }
 
@@ -704,4 +707,31 @@ export async function verifyTrajectory(model, { trajectory, sourceText }) {
     at: new Date().toISOString(),
     sourceLength: String(sourceText || '').length,
   };
+}
+
+const FIGURE_VISUAL_SYSTEM = `你是手绘风格图解的视觉审稿人。你会看到一张图，以及它所在段落的主张。只判断「这张图读者能不能一眼看明白」：
+1. 文字是否互相重叠、压线、小到不可读；
+2. 构图是否失衡（大片空白、挤在一角、画布过扁或过高）；
+3. 视觉重点是否突出（有 focus 时一眼能否看出在哪）；
+4. 图里的关系与主张是否一致（方向、对应、数字）；
+5. 信息密度是否够（只有一个框复述主张，不算图）。
+只输出 JSON：合格 {"ok":true}；不合格 {"ok":false,"issues":["…","…"]}。issues 最多 3 条、每条不超过 30 字，指出位置和改法。不要挑剔画风，不要因小瑕疵否决。`;
+
+export async function reviewFigureVisual(model, block, dataUri) {
+  const raw = await model.complete({
+    stage: 'figure-visual-review',
+    system: FIGURE_VISUAL_SYSTEM,
+    prompt: `这一节的主张：${block?.claim || block?.title || ''}\n视觉任务：${block?.visual || ''}\n\n请审稿这张手绘风格图（见图）。`,
+    image: dataUri,
+    timeoutMs: 120000,
+    attempts: 1,
+  });
+  try {
+    const data = parseJSON(raw);
+    if (data?.ok === true) return { ok: true, issues: [] };
+    const issues = list(data?.issues, 3).map((x) => text(x, 60)).filter(Boolean);
+    return { ok: false, issues: issues.length ? issues : ['视觉审稿认为图不够清楚，但未给出具体位置'] };
+  } catch {
+    return { ok: true, issues: [] }; // 审稿输出坏掉时不冤枉图
+  }
 }

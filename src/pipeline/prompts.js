@@ -196,16 +196,19 @@ export const FIGURE_MENU = `
 - annotations：[{at, text, icon?}]，1～2 条读图注释。at 写节点/分栏标签，text 不超过 24 字；icon 可选 coin/clock/person/phone/door/wall/scale/target/stairs/battery/calendar/book/bulb/search/lock/key/chart/check/warning/arrow/box/cart/house/road/bolt/eye/heart/chat/flag/map/compass/filter/layers/link/play/pause/refresh/question/star。
 - takeaway：一句图下结论，不超过 30 字，回答“所以呢”。
 - density：minimal / standard / rich。rich 至少要有 focus、1 条 annotation、takeaway。
-- concept-map：概念地图。字段 nodes:[{id,label,fill?}], edges:[{from,to,label?}]。最多 5 个节点、6 条边；超过就拆成两张图，或改用 infographic。variant: radial（环形，默认）/ hub（第一个节点放中心，其余围绕它）。
+- concept-map：概念地图。字段 nodes:[{id,label,fill?}], edges:[{from,to,label?}]。目标 6～10 个节点（minimal ≤5），边数大致与节点数相当；edge 要有方向，源概念在左、结果在右，渲染器会按边方向分层布局。超过 10 个节点就拆成两张图，或改用 infographic。variant: radial（按边方向分层，默认）/ hub（第一个节点放中心，其余围绕它）。
 - causal-chain：因果链。字段 nodes:[{id,label}], edges:[{from,to,emphasis?,note?}]。variant: grid（换行排布，默认）/ linear（单行直线，适合 4 个以内节点）。
-- flow：流程。字段 steps:[{label,detail?}]。variant: vertical（纵向步骤，默认）/ pipeline（横向流水线，适合 3～5 步）。
-- compare：对比。字段 left:{title,items[],tone}, right:{title,items[],tone}。variant: columns（左右两栏，默认）/ scale（天平式对照，tone=highlight 的一边会被突出）。
+- flow：流程。字段 steps:[{label,detail?}]。4 步以内默认横向（左→右读），5 步以上默认纵向；direction 可写 horizontal/vertical 显式指定；variant: vertical（纵向步骤）/ pipeline（横向流水线卡片，适合 3～5 步）。
+- compare：对比。字段 left:{title,items[],tone}, right:{title,items[],tone}。variant: columns（左右两栏，默认）/ scale（天平式对照，tone=highlight 的一边会被突出）/ stacked（上下两卡，讲时间先后、改进前后）/ table（表格式双卡，对比项 3 条以上更整齐）。
 - timeline：时间线。字段 events:[{at,label}]。variant: horizontal（横向时间轴，默认）/ vertical（纵向里程碑）。
 - quantity：数量图。字段 bars:[{at,value,label?,emphasis?}]。variant: bars（柱状图，默认）/ line（折线趋势）。
 - architecture：架构 / 分层 / 模块关系图。字段 nodes:[{id,label,group?,note?}], edges:[{from,to,label?}]。group 相同的节点会排在同一列；variant: columns（默认）/ layers。
 - sequence：时序图。字段 actors:[{id,label}], messages:[{from,to,label,dashed?}]。适合 React 生命周期、请求链路、调度顺序；variant: vertical。
 - state-machine：状态机 / 状态转移。字段 states:[{id,label}], transitions:[{from,to,label?}]。variant: grid（默认）/ cycle（环形）。
 - tree：树 / 层级 / Fiber 树。字段 root:{label, children:[{label, children?}]}。最多 5 层，每层最多 6 个分支。
+- venn：韦恩图。字段 sets:[{label,items[]}], overlaps:[{between:[组下标],label}]。2～3 组、每组 ≤4 项、交集标签 ≤6 字；讲「概念的边界与交集」（如 努力×天赋、用户目标×业务目标）。
+- swimlane：泳道图。字段 lanes:[{label,steps:[{text,note?}]}], links:[{from:'泳道下标-步骤下标',to,label?}]。2～4 条泳道、总步骤 ≤12；讲「多方协作 / 前后端交互 / 家庭分工」这类各自动作又互相触发的关系。
+- nested：嵌套层级（洋葱图）。字段 layers:[{label,note?}] 由外向内 3～5 层，focus 必须写最内层；讲「由表及里 / 分层防御 / 圈层结构」。
 - scene：场景插图。每个面板写"一个具体动作"，不要写零件清单：
   {"caption":"...","actor":{"part":"person","pose":"push","label":"赶工的人"},"action":"push","object":{"part":"cart","label":"一堆任务"},"extra":[{"part":"clock","label":"截止日"}]}
   action 可选：push（推）/ block（被挡）/ reach（够不着）/ face（面对）/ carry（搬）。
@@ -226,7 +229,7 @@ export const FIGURE_MENU = `
   零件：person / cart / box / road / bulb / arrowDown / clock / coins / sofa / door / house / tree / table / scale / gear / bubble / target / staircase / wall / battery / phone / calendar / money / coin / hourglass / lock / key / search / chart / check / warning / filter / layers / link / map / compass / flag / book / gift / bolt / eye / heart / chat / play / pause / refresh / question / star
   画布 360×220，坐标是零件脚下中点。
   天平 scale 必须给倾斜：tilt 取 -1..1（正数右边重、负数左边重），并用 left / right 标出两端是什么；画成水平的天平等于没画。
-- mind-map：思维导图（层级/分类）。字段 root:"中心概念", branches:[{label:"分支", children:["叶子", ...]}]。variant: tree（左到右树，默认）/ radial（中心向外放射）。
+- mind-map：思维导图（层级/分类）。字段 root:"中心概念", branches:[{label:"分支", children:["叶子", ...]}]。variant: tree（左到右树，默认）/ radial（中心向外放射，≤8 叶）/ bilateral（左右两侧分支，讲「一方面…另一方面…」）。
   只要内容是"一个中心 + 若干分类 + 每类下的例子"，就用 mind-map，不要用 concept-map 画成一团网。
 - matrix：四象限 / 2×2 矩阵。字段 xAxis:{left,right}, yAxis:{top,bottom}, cells:[{x:left|right,y:top|bottom,label,note?}], marker:{x,y,label}。
   凡是"两个维度交叉出四种情况"的内容，一律用 matrix，不要用 scene。
@@ -364,7 +367,7 @@ export const FIGURE_SYSTEM = `你是一位信息设计师。给定一个"图要�
    - 数值多少 → quantity
    - 层层递进/筛选 → pyramid / funnel
    - 并列卡片 → infographic
-   - 概念互相牵连且没有层级 → concept-map（≤5 节点）
+   - 概念互相牵连且没有层级 → concept-map（目标 6～10 个节点，minimal 风格 ≤5）
 
 只允许上面列出的 type 字符串，不存在 dashboard / radar / table / 仪表盘 这类类型。多目标权衡用 mind-map（中心=权衡，分支=成本/延迟/一致性/可用性/控制权/合规）或 compare（左=得到什么，右=付出什么），不要硬造图型。
 
@@ -374,7 +377,9 @@ export const FIGURE_SYSTEM = `你是一位信息设计师。给定一个"图要�
 - 图必须能脱离正文被看懂：每个节点、每条边、每个坐标轴、每根柱子都要有文字标签。
 - 标签必须沿用正文里的术语，不要自造同义词（正文说“算力”，图里就不要只写“CPU”）。
 - 抽象关系优先用 concept-map；只有真的有数字时才用 quantity。
-- 节点标签要短（不超过 8 个字），否则会撑破版面。
+- 信息密度：一张图至少两层结构——主关系（节点和边）之外，再加一个辅助层：数字、引文、annotations 注释或 takeaway 结论条，任选其一。不要只画孤零零的主干关系。
+- 节点数量目标 6～10 个（standard/rich 风格）；minimal 风格保持 ≤5 个。少于 6 个节点时，先问自己是不是还有正文里出现过的相关概念、中间环节或反例可以放进图里。
+- 标签长度硬约束：节点标签 ≤8 个字、边标签/边注 ≤4 个字。渲染器按标签估宽，超长标签会撑大节点框、挤压相邻元素，导致文字互相重叠、整图被弃用重画；宁可拆成两个短节点，也不要把一句话塞进一个标签。
 - 一条边只表达一种关系，边标签写清楚"导致 / 产生 / 对比 / 先于"这类动词。
 - 必须给 title 字段：一句话说清这张图要让读者看到什么（不超过 20 字）。
 - 必须给 caption 字段：一句读图提示，告诉读者该看哪里（不超过 30 字）。

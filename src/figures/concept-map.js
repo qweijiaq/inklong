@@ -5,6 +5,9 @@ import { checkOcclusion, rectsIntersect } from '../layout.js';
 import { decorateFigure, isFocused } from './decor.js';
 
 const MARGIN = 26;
+const NODE_H = 40;
+const COL_GAP = 64;
+const ROW_GAP = 74;
 
 const EDGE_STYLES = [
   { color: tokens.ink, dash: null },
@@ -36,9 +39,107 @@ function edgePoint(node, tx, ty) {
 }
 
 
+// 按边方向做 BFS/最长路径分层：源节点在左，拓扑深度决定列，有环时先 DFS 剥离回边再分层。
+// 返回 layer[i]=第 i 个节点的列号，backEdges=回边的下标集合（回边不参与分层）。
+function layerNodes(nodes, edges) {
+  const index = new Map(nodes.map((nd, i) => [nd.id, i]));
+  const outEdges = nodes.map(() => []);
+  edges.forEach((e, i) => {
+    const u = index.get(e.from);
+    const v = index.get(e.to);
+    if (u === undefined || v === undefined) return;
+    outEdges[u].push(i);
+  });
+
+  const visited = nodes.map(() => false);
+  const onStack = nodes.map(() => false);
+  const backEdges = new Set();
+  // 迭代式 DFS，标记回边（无环化）
+  for (let start = 0; start < nodes.length; start += 1) {
+    if (visited[start]) continue;
+    const stack = [{ u: start, ptr: 0 }];
+    visited[start] = true;
+    onStack[start] = true;
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      const list = outEdges[top.u];
+      if (top.ptr >= list.length) {
+        onStack[top.u] = false;
+        stack.pop();
+        continue;
+      }
+      const ei = list[top.ptr];
+      top.ptr += 1;
+      const v = index.get(edges[ei].to);
+      if (onStack[v]) {
+        backEdges.add(ei);
+      } else if (!visited[v]) {
+        visited[v] = true;
+        onStack[v] = true;
+        stack.push({ u: v, ptr: 0 });
+      }
+    }
+  }
+
+  // 在去掉回边的 DAG 上做最长路径分层（Kahn 拓扑序 + 松弛）
+  const layer = nodes.map(() => 0);
+  const indeg = nodes.map(() => 0);
+  const fwd = nodes.map(() => []);
+  edges.forEach((e, i) => {
+    if (backEdges.has(i)) return;
+    const u = index.get(e.from);
+    const v = index.get(e.to);
+    if (u === undefined || v === undefined || u === v) return;
+    fwd[u].push(v);
+    indeg[v] += 1;
+  });
+  const queue = [];
+  indeg.forEach((d, i) => {
+    if (d === 0) queue.push(i);
+  });
+  let head = 0;
+  while (head < queue.length) {
+    const u = queue[head];
+    head += 1;
+    for (const v of fwd[u]) {
+      layer[v] = Math.max(layer[v], layer[u] + 1);
+      indeg[v] -= 1;
+      if (indeg[v] === 0) queue.push(v);
+    }
+  }
+  return { layer, backEdges, index };
+}
+
+function layerPlacement(nodes, widths, layer) {
+  const colCount = Math.max(...layer) + 1;
+  const cols = Array.from({ length: colCount }, () => []);
+  layer.forEach((l, i) => cols[l].push(i));
+  const colW = cols.map((c) => Math.max(...c.map((i) => widths[i])));
+  const colX = [];
+  let acc = 0;
+  cols.forEach((c, j) => {
+    colX[j] = acc;
+    acc += colW[j] + COL_GAP;
+  });
+  const maxBlock = (Math.max(...cols.map((c) => c.length)) - 1) * ROW_GAP + NODE_H;
+  const centerY = maxBlock / 2;
+  const pos = new Map();
+  cols.forEach((c, j) => {
+    const block = (c.length - 1) * ROW_GAP;
+    c.forEach((nodeIndex, k) => {
+      pos.set(nodeIndex, {
+        cx: colX[j] + colW[j] / 2,
+        cy: centerY - block / 2 + k * ROW_GAP,
+      });
+    });
+  });
+  return pos;
+}
+
 // 同一对节点之间可能有多条关系；给每条边一个稳定、互不重合的鼓包。
 // 关键：偏移方向按“无向节点对”的规范方向计算，反向边也不会叠在一起。
-function edgeGeometry(placed, edges) {
+// 分层布局下按跨列幅度调整鼓包：相邻列近直线，跨列/回边用大弧度绕行，不穿图心。
+function edgeGeometry(placed, edges, layerOf) {
   const byId = new Map(placed.map((p) => [p.id, p]));
   const groups = new Map();
   edges.forEach((edge, index) => {
@@ -75,9 +176,23 @@ function edgeGeometry(placed, edges) {
       const p1 = edgePoint(a, bc.x, bc.y);
       const p2 = edgePoint(b, ac.x, ac.y);
       const attach = k > 1 ? (i - (k - 1) / 2) * 4 : 0;
-      const off = k === 1
-        ? (index % 2 === 0 ? 1 : -1) * Math.min(42, 16 + len * 0.1)
-        : (i - (k - 1) / 2) * spread;
+      let off;
+      if (k > 1) {
+        off = (i - (k - 1) / 2) * spread;
+      } else {
+        const la = layerOf ? layerOf.get(edge.from) : undefined;
+        const lb = layerOf ? layerOf.get(edge.to) : undefined;
+        const span = la === undefined || lb === undefined ? null : lb - la;
+        const sign = index % 2 === 0 ? 1 : -1;
+        if (span === null || span === 1) {
+          off = sign * Math.min(16, 8 + len * 0.05);
+        } else if (span >= 2) {
+          off = sign * (56 + 22 * Math.min(3, span - 1));
+        } else {
+          // 回边或同列边：大弧度绕行，从节点行上下两侧绕开
+          off = sign * (78 + Math.min(52, len * 0.14));
+        }
+      }
       geo.set(edge, {
         p1: { x: p1.x + nx * attach, y: p1.y + ny * attach },
         p2: { x: p2.x + nx * attach, y: p2.y + ny * attach },
@@ -97,23 +212,48 @@ export function renderConceptMap(spec) {
   const n = nodes.length;
   const widths = nodes.map((nd) => estimateTextWidth(nd.label, 14) + 30);
   const maxW = Math.max(...widths);
-  const gap = 20;
-  const needed = (maxW + gap) / (2 * Math.sin(Math.PI / Math.max(2, n)));
-  const radius = Math.max(n <= 3 ? 108 : n <= 5 ? 148 : 176, needed);
-  const cx = radius + maxW / 2 + MARGIN;
-  const cy = radius + 40 + MARGIN;
 
-  const placed = nodes.map((nd, i) => {
-    const isHub = spec.variant === 'hub' && n >= 3;
-    if (isHub && i === 0) return nodeBox(nd, cx, cy);
-    const index = isHub ? i - 1 : i;
-    const count = isHub ? n - 1 : n;
-    const ang = -Math.PI / 2 + (index * 2 * Math.PI) / Math.max(1, count);
-    return nodeBox(nd, cx + Math.cos(ang) * radius, cy + Math.sin(ang) * radius);
-  });
+  // 默认布局：源节点在左、按拓扑深度分列；深度不足 3 列的小图退回环形摆放。
+  const layered = n >= 3
+    && spec.variant !== 'hub'
+    && spec.variant !== 'radial'
+    && (() => {
+      const { layer } = layerNodes(nodes, edges);
+      return edges.length > 0 && Math.max(...layer) >= 2;
+    })();
+  let placed;
+  let layerOf = null;
+  if (layered) {
+    // 默认布局：源在左、按拓扑深度分列、同列垂直居中均分
+    const { layer } = layerNodes(nodes, edges);
+    layerOf = new Map(nodes.map((nd, i) => [nd.id, layer[i]]));
+    const pos = layerPlacement(nodes, widths, layer);
+    placed = nodes.map((nd, i) => nodeBox(nd, pos.get(i).cx, pos.get(i).cy));
+  } else if (spec.variant === 'hub' && n >= 3) {
+    const gap = 20;
+    const needed = (maxW + gap) / (2 * Math.sin(Math.PI / Math.max(2, n)));
+    const radius = Math.max(n <= 3 ? 108 : 148, needed);
+    const cx = radius + maxW / 2 + MARGIN;
+    const cy = radius + 40 + MARGIN;
+    placed = nodes.map((nd, i) => {
+      if (i === 0) return nodeBox(nd, cx, cy);
+      const ang = -Math.PI / 2 + ((i - 1) * 2 * Math.PI) / Math.max(1, n - 1);
+      return nodeBox(nd, cx + Math.cos(ang) * radius, cy + Math.sin(ang) * radius);
+    });
+  } else {
+    const gap = 20;
+    const needed = (maxW + gap) / (2 * Math.sin(Math.PI / Math.max(2, n)));
+    const radius = Math.max(n <= 3 ? 108 : n <= 5 ? 148 : 176, needed);
+    const cx = radius + maxW / 2 + MARGIN;
+    const cy = radius + 40 + MARGIN;
+    placed = nodes.map((nd, i) => {
+      const ang = -Math.PI / 2 + (i * 2 * Math.PI) / Math.max(1, n);
+      return nodeBox(nd, cx + Math.cos(ang) * radius, cy + Math.sin(ang) * radius);
+    });
+  }
 
   const byId = new Map(placed.map((p) => [p.id, p]));
-  const geo = edgeGeometry(placed, edges);
+  const geo = edgeGeometry(placed, edges, layerOf);
   const segments = [];
   const edgeSvg = [];
 
@@ -139,28 +279,42 @@ export function renderConceptMap(spec) {
     const b = byId.get(e.to);
     const g = geo.get(e);
     if (!a || !b || !g || !e.label) continue;
-    const ac = { x: a.x + a.w / 2, y: a.y + a.h / 2 };
-    const bc = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
     const p1 = g.p1;
     const p2 = g.p2;
     const curve = g.c;
     const w = estimateTextWidth(e.label, 11) + 14;
     const h = 19;
+    // 候选位：沿曲线取多个 t，并把鼓包逐档加大（长边注在窄列间距里放不下时向外让位）。
+    // 优先选零碰撞的候选；全碰撞时取重叠面积最小的，避免 fallback 直接压到别人身上。
     let chosen = null;
-    for (const t of [0.5, 0.38, 0.62, 0.3, 0.7, 0.22, 0.78]) {
-      const px = quadPoint(p1, curve, p2, t).x;
-      const py = quadPoint(p1, curve, p2, t).y;
-      const box = { x: px - w / 2, y: py - h / 2, w, h };
-      const clash =
-        placed.some((nd) => rectsIntersect(nd, box, 2)) ||
-        texts.some((t2) => rectsIntersect(t2, box, 1));
-      if (!clash) {
-        chosen = { px, py };
-        break;
+    let bestCost = Infinity;
+    let clean = false;
+    for (const m of [1, 1.7, 2.4, 3.2]) {
+      if (clean) break;
+      const cc = {
+        x: (p1.x + p2.x) / 2 + (curve.x - (p1.x + p2.x) / 2) * m,
+        y: (p1.y + p2.y) / 2 + (curve.y - (p1.y + p2.y) / 2) * m,
+      };
+      for (const t of [0.5, 0.38, 0.62, 0.3, 0.7, 0.22, 0.78]) {
+        const px = quadPoint(p1, cc, p2, t).x;
+        const py = quadPoint(p1, cc, p2, t).y;
+        const box = { x: px - w / 2, y: py - h / 2, w, h };
+        const clash =
+          placed.some((nd) => rectsIntersect(nd, box, 2)) ||
+          texts.some((t2) => rectsIntersect(t2, box, 1));
+        if (!clash) {
+          chosen = { px, py };
+          clean = true;
+          break;
+        }
+        let cost = 0;
+        for (const t2 of texts) if (rectsIntersect(t2, box, 0)) cost += overlapArea(t2, box) + 4;
+        for (const nd of placed) if (rectsIntersect(nd, box, 0)) cost += overlapArea(nd, box);
+        if (cost < bestCost) {
+          bestCost = cost;
+          chosen = { px, py };
+        }
       }
-    }
-    if (!chosen) {
-      chosen = { px: (ac.x + bc.x) / 2, py: (ac.y + bc.y) / 2 };
     }
     const style = styleOf(e.label);
     if (numbered) {
@@ -296,6 +450,12 @@ function curveFor(p1, p2, index) {
     x: (p1.x + p2.x) / 2 + (-dy / len) * bulge,
     y: (p1.y + p2.y) / 2 + (dx / len) * bulge,
   };
+}
+
+function overlapArea(a, b) {
+  const x = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+  const y = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  return x * y;
 }
 
 function quadPoint(p1, c, p2, t) {

@@ -19,6 +19,8 @@ const DEFAULTS = {
   apiKey: '',
   depth: '通勤',
   figureStyle: 'standard',
+  visualReview: 'off', // off=不审 / auto=配了视觉模型才审 / on=强制用当前或视觉模型审
+  visionModel: '',
   qiniu: { accessKey: '', secretKey: '', bucket: '', domain: '', prefix: 'trajectory' },
 };
 
@@ -69,6 +71,8 @@ export function publicConfig(cfg) {
     keyHint: provider.keyHint,
     depth: cfg.depth,
     figureStyle: ['standard', 'rich', 'minimal'].includes(cfg.figureStyle) ? cfg.figureStyle : 'standard',
+    visualReview: ['off', 'auto', 'on'].includes(cfg.visualReview) ? cfg.visualReview : 'off',
+    visionModel: cfg.visionModel || '',
     folioBaseUrl: cfg.folioBaseUrl || '',
     folioMode: cfg.folioMode === 'book' ? 'book' : 'series',
     hasFolioToken: Boolean(cfg.folioToken),

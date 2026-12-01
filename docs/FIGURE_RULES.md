@@ -45,16 +45,27 @@
 
 ## 6. 图型只能用白名单
 
-- 只允许：concept-map、causal-chain、flow、compare、timeline、quantity、scene、infographic、matrix、mind-map、pyramid、funnel、architecture、sequence、state-machine、tree。
+- 只允许：concept-map、causal-chain、flow、compare、timeline、quantity、scene、infographic、matrix、mind-map、pyramid、funnel、architecture、sequence、state-machine、tree、venn、swimlane、nested。
 - 不存在 dashboard / radar / table / 仪表盘这类类型。
 - 多目标权衡用 mind-map 或 compare，不要硬造图型。
 - 技术主题优先 architecture / sequence / state-machine / tree；人物/历史主题优先 timeline / compare / scene / mind-map。
+- 多方协作 / 前后端交互 / 家庭分工这类“谁在什么时候做什么、彼此怎么接”的主张，用 swimlane（泳道图）。
+- “两个概念的边界与交集”类主张用 venn（韦恩图）；“由表及里 / 分层防御 / 圈层”类主张用 nested（嵌套层级）。
+
+### 新图型硬规则（validate.js lintFigure）
+
+- venn：至少 2 组、最多 3 组集合；每组必须有 label；每个交集必须写明 between（哪几组的下标）。交集区文字要短（建议 ≤6 字），长句改用别的图型。
+- swimlane：2～4 条泳道；总步骤 ≤12，超过拆图；每条泳道必须有名称（角色/系统）。`links` 用 `'泳道下标-步骤下标'` 引用步骤。
+- nested：3～5 层，layers 由外向内排列；必须用 focus 标出最内层标签（中心强调是这张图的全部意义）。
 
 ## 7. 视觉增强字段
 
 图规格可以带四类增强字段，渲染器必须向后兼容：
 
-- `variant`：构图变体。概念地图 `radial|hub`，因果链 `grid|linear`，流程 `vertical|pipeline`，对比 `columns|scale`，时间线 `horizontal|vertical`，数量图 `bars|line`，思维导图 `tree|radial`，架构图 `columns|layers`，状态机 `grid|cycle`，信息图 `row|column`。
+- `variant`：构图变体。概念地图 `radial|hub`，因果链 `grid|linear`，流程 `vertical|pipeline`，对比 `columns|scale|stacked|table`，时间线 `horizontal|vertical`，数量图 `bars|line`，思维导图 `tree|radial|bilateral`，架构图 `columns|layers`，状态机 `grid|cycle`，信息图 `row|column`。
+  - 对比 stacked：上下两卡 + 向下箭头，讲“先这样、后这样”的阶段转变；table：表格式双卡，对比项 ≥3 且能逐行对应时用。
+  - 思维导图 bilateral：根在中央、分支左右各半，讲“一件事的两面”；radial：中心向外放射，只在叶节点 ≤8 时生效，超过自动回退默认左→右树。
+  - 未知 variant 一律回退该图型默认构图。
 - `focus`：唯一视觉重点，必须匹配图内已有标签。
 - `annotations`：最多 3 条 `{at,text,icon?}`，用编号贴纸和图下注释栏呈现，不参与节点遮挡校验。
 - `takeaway`：图下“记住”一栏，不超过 30 字。

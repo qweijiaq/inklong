@@ -1,5 +1,5 @@
 import { tokens } from '../tokens.js';
-import { estimateTextWidth, plainText, roundRect, r } from '../svg.js';
+import { arrow, estimateTextWidth, plainText, roundRect, r, wobbleLine } from '../svg.js';
 import { checkOcclusion } from '../layout.js';
 import { renderPart } from '../parts.js';
 import { decorateFigure, isFocused } from './decor.js';
@@ -8,8 +8,32 @@ const PAD = 24;
 const COL_GAP = 24;
 const ROW_H = 30;
 
+const TONE_FILLS = () => ({
+  info: tokens.info,
+  highlight: tokens.highlight,
+  paper: tokens.paper,
+  success: tokens.successSoft,
+  danger: tokens.danger,
+});
+
+/**
+ * 双卡配色：info 和 highlight 是两种极接近的淡蓝，同框时必须拉开；
+ * 同色也自动错开。给 stacked / table 用。
+ */
+function pairFills(lTone, rTone) {
+  const fills = TONE_FILLS();
+  let lf = fills[lTone] || fills.paper;
+  let rf = fills[rTone] || fills.paper;
+  const near = (a, b) => a === b || (a === tokens.info && b === tokens.highlight) || (a === tokens.highlight && b === tokens.info);
+  if (near(lf, rf)) lf = tokens.surface2;
+  if (lf === rf) rf = rf === tokens.successSoft ? tokens.highlight : tokens.successSoft;
+  return { lf, rf };
+}
+
 export function renderCompare(spec) {
   if (spec.variant === 'scale') return renderScale(spec);
+  if (spec.variant === 'stacked') return renderStacked(spec);
+  if (spec.variant === 'table') return renderTable(spec);
   const left = spec.left || { title: '', items: [], tone: 'info' };
   const right = spec.right || { title: '', items: [], tone: 'highlight' };
   const fs = 12;
@@ -138,6 +162,147 @@ function renderScale(spec) {
     parts,
     boxes: { nodes, texts: [], segments: [] },
   });
+}
+
+/**
+ * stacked：上下两张卡，中间一条向下箭头。
+ * 适合“先这样、后那样”的时间先后 / 阶段转变类主张。
+ */
+function renderStacked(spec) {
+  const top = spec.top || spec.left || { title: '', items: [], tone: 'info' };
+  const bottom = spec.bottom || spec.right || { title: '', items: [], tone: 'highlight' };
+  const fs = 12;
+  const { lf, rf } = pairFills(top.tone, bottom.tone);
+  const textW = Math.max(
+    ...[top, bottom].flatMap((c) => [
+      estimateTextWidth(c.title || '', 14),
+      ...(c.items || []).map((i) => estimateTextWidth(i, fs) + 16),
+    ]),
+    180,
+  );
+  const colW = Math.min(480, textW + 64);
+  const width = PAD * 2 + colW;
+  const headH = 38;
+  const cardH = (c) => headH + Math.max(1, (c.items || []).length) * 26 + 14;
+  const arrowGap = 44;
+  const topH = cardH(top);
+  const botH = cardH(bottom);
+  const height = PAD * 2 + topH + arrowGap + botH;
+
+  const parts = [];
+  const nodes = [];
+
+  const drawCard = (col, y, h, fill) => {
+    const focused = isFocused(spec, col.title);
+    parts.push(roundRect(PAD, y, colW, h, 12, {
+      fill: focused ? tokens.highlight : fill,
+      stroke: focused ? tokens.accent : tokens.ink,
+      width: focused ? 3 : 2.2,
+    }));
+    parts.push(plainText(PAD + colW / 2, y + 26, col.title || '', {
+      fontSize: 14,
+      weight: focused ? 600 : 'normal',
+      fill: focused ? tokens.accent : tokens.ink,
+    }));
+    parts.push(wobbleLine(PAD + 18, y + headH - 2, PAD + colW - 18, y + headH - 2, {
+      stroke: tokens.lineStrong,
+      width: 1.2,
+      opacity: 0.7,
+    }));
+    (col.items || []).forEach((item, i) => {
+      const ty = y + headH + 18 + i * 26;
+      parts.push(`<circle cx="${r(PAD + 26)}" cy="${r(ty - 4)}" r="3" fill="${tokens.accent}"/>`);
+      parts.push(plainText(PAD + 38, ty, item, { fontSize: fs, anchor: 'start' }));
+    });
+    nodes.push({ x: PAD, y, w: colW, h, kind: 'node', label: col.title || '' });
+  };
+
+  drawCard(top, PAD, topH, lf);
+  drawCard(bottom, PAD + topH + arrowGap, botH, rf);
+
+  const midY = PAD + topH + 8;
+  parts.push(arrow(PAD + colW / 2, midY, PAD + colW / 2, midY + arrowGap - 16, {
+    stroke: tokens.accent,
+    width: 2.4,
+  }));
+  const stepLabel = spec.stepLabel || '之后';
+  parts.push(
+    plainText(PAD + colW / 2 + estimateTextWidth(stepLabel, 11) / 2 + 14, midY + arrowGap / 2 - 8, stepLabel, {
+      fontSize: 11,
+      fill: tokens.muted,
+    }),
+  );
+
+  return decorateFigure(spec, { width, height, parts, boxes: { nodes, texts: [], segments: [] } });
+}
+
+/**
+ * table：表格式双卡。左右各一列，条目按行对齐逐项对照。
+ * 适合对比项 ≥3、且两边条目能一一对应的主张（如 三种方案的 A vs B）。
+ */
+function renderTable(spec) {
+  const left = spec.left || { title: '', items: [], tone: 'info' };
+  const right = spec.right || { title: '', items: [], tone: 'highlight' };
+  const fs = 12;
+  const { lf, rf } = pairFills(left.tone, right.tone);
+  const rowH = 34;
+  const headH = 42;
+  const rows = Math.max((left.items || []).length, (right.items || []).length, 1);
+  const estCell = (c) => Math.max(
+    estimateTextWidth(c.title || '', 14),
+    ...(c.items || []).map((i) => estimateTextWidth(i, fs)),
+  );
+  const colW = Math.min(240, Math.max(150, Math.max(estCell(left), estCell(right)) + 36));
+  const width = PAD * 2 + colW * 2;
+  const height = PAD * 2 + headH + rows * rowH;
+
+  const parts = [];
+  const nodes = [];
+  const segments = [];
+  const xL = PAD;
+  const xR = PAD + colW;
+  const tableY = PAD;
+
+  // 表头（双卡标题），沿用 tone 底色区分两侧
+  parts.push(roundRect(xL, tableY, colW, headH, 0, { fill: lf, stroke: 'none', width: 0 }));
+  parts.push(roundRect(xR, tableY, colW, headH, 0, { fill: rf, stroke: 'none', width: 0 }));
+  parts.push(plainText(xL + colW / 2, tableY + 27, left.title || '', {
+    fontSize: 14,
+    weight: isFocused(spec, left.title) ? 600 : 'normal',
+  }));
+  parts.push(plainText(xR + colW / 2, tableY + 27, right.title || '', {
+    fontSize: 14,
+    weight: isFocused(spec, right.title) ? 600 : 'normal',
+  }));
+  nodes.push({ x: xL, y: tableY, w: colW, h: headH, label: left.title || '' });
+  nodes.push({ x: xR, y: tableY, w: colW, h: headH, label: right.title || '' });
+
+  // 手绘网格线
+  const yHead = tableY + headH;
+  const yBottom = yHead + rows * rowH;
+  parts.push(wobbleLine(xL, yHead, xL + colW * 2, yHead, { stroke: tokens.ink, width: 2 }));
+  parts.push(wobbleLine(xL, yBottom, xL + colW * 2, yBottom, { stroke: tokens.ink, width: 2 }));
+  parts.push(wobbleLine(xL + colW, yHead, xL + colW, yBottom, { stroke: tokens.ink, width: 2 }));
+  parts.push(wobbleLine(xL, tableY, xL, yBottom, { stroke: tokens.ink, width: 2 }));
+  parts.push(wobbleLine(xL + colW * 2, tableY, xL + colW * 2, yBottom, { stroke: tokens.ink, width: 2 }));
+  parts.push(wobbleLine(xR + colW, tableY, xR + colW, yBottom, { stroke: tokens.ink, width: 2 }));
+  for (let i = 1; i < rows; i += 1) {
+    const y = yHead + i * rowH;
+    parts.push(wobbleLine(xL + 6, y, xL + colW * 2 - 6, y, { stroke: tokens.lineStrong, width: 1.2, opacity: 0.8 }));
+    segments.push({ x1: xL, y1: y, x2: xL + colW * 2, y2: y });
+  }
+
+  for (let i = 0; i < rows; i += 1) {
+    const ty = yHead + i * rowH + rowH / 2 + 4;
+    if (left.items?.[i] != null) {
+      parts.push(plainText(xL + colW / 2, ty, left.items[i], { fontSize: fs }));
+    }
+    if (right.items?.[i] != null) {
+      parts.push(plainText(xR + colW / 2, ty, right.items[i], { fontSize: fs }));
+    }
+  }
+
+  return decorateFigure(spec, { width, height, parts, boxes: { nodes, texts: [], segments } });
 }
 
 export function assertCompare(spec) {

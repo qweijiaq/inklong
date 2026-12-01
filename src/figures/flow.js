@@ -7,9 +7,19 @@ const PAD = 24;
 const STEP_GAP = 28;
 const BOX_H = 52;
 
+// 方向语义：figure.direction 显式指定时遵从；否则 ≤4 步默认横向（左→右读感），
+// ≥5 步保持纵向。variant=pipeline 仍走横向卡片线，不受影响。
+function flowDirection(spec, steps) {
+  const dir = String(spec.direction || '').toLowerCase();
+  if (['horizontal', 'lr', 'row', 'left-right'].includes(dir)) return 'horizontal';
+  if (['vertical', 'tb', 'column', 'col', 'top-bottom'].includes(dir)) return 'vertical';
+  return steps.length <= 4 ? 'horizontal' : 'vertical';
+}
+
 export function renderFlow(spec) {
   if (spec.variant === 'pipeline') return renderPipeline(spec);
   const steps = spec.steps || [];
+  if (flowDirection(spec, steps) === 'horizontal') return renderHorizontal(spec);
   const fs = 13;
   const width = Math.max(
     420,
@@ -70,6 +80,61 @@ export function renderFlow(spec) {
     parts,
     boxes: { nodes: placed, texts: [], segments },
   });
+}
+
+// 横向步骤条：编号圆在上、卡片在下、箭头从左到右，适合 ≤4 步的流程读感。
+function renderHorizontal(spec) {
+  const steps = spec.steps || [];
+  const fs = 13;
+  const boxH = 60;
+  const gap = 44;
+  const circleR = 15;
+  const boxY = PAD + circleR * 2 + 10;
+  const widths = steps.map((s) => Math.max(
+    96,
+    estimateTextWidth(s.label, fs) + 40,
+    s.detail ? estimateTextWidth(s.detail, 10) + 40 : 0,
+  ));
+  const totalW = widths.reduce((a, b) => a + b, 0) + Math.max(0, steps.length - 1) * gap;
+  const width = Math.max(320, Math.ceil(totalW + PAD * 2));
+  const height = Math.ceil(boxY + boxH + PAD);
+
+  const parts = [];
+  const nodes = [];
+  const segments = [];
+  let x = PAD;
+
+  steps.forEach((step, i) => {
+    const w = widths[i];
+    const cx = x + w / 2;
+    const focused = isFocused(spec, step.label, step.detail);
+    parts.push(
+      `<circle cx="${r(cx)}" cy="${r(PAD + circleR)}" r="${circleR}" fill="${tokens.highlight}" stroke="${tokens.ink}" stroke-width="2.2"/>`,
+    );
+    parts.push(plainText(cx, PAD + circleR + 4, String(i + 1), { fontSize: 12 }));
+    parts.push(roundRect(x, boxY, w, boxH, 10, {
+      fill: focused ? tokens.highlight : tokens.paper,
+      stroke: focused ? tokens.accent : tokens.ink,
+      width: focused ? 3 : 2.2,
+    }));
+    if (step.detail) {
+      parts.push(plainText(cx, boxY + 26, step.label, { fontSize: fs, anchor: 'middle', weight: focused ? 600 : 'normal' }));
+      parts.push(plainText(cx, boxY + 44, step.detail, { fontSize: 10, anchor: 'middle', fill: tokens.muted }));
+    } else {
+      parts.push(plainText(cx, boxY + boxH / 2 + 5, step.label, { fontSize: fs, anchor: 'middle', weight: focused ? 600 : 'normal' }));
+    }
+    if (i < steps.length - 1) {
+      const ax1 = x + w + 6;
+      const ax2 = x + w + gap - 10;
+      const ay = boxY + boxH / 2;
+      segments.push({ x1: ax1, y1: ay, x2: ax2, y2: ay });
+      parts.push(arrow(ax1, ay, ax2, ay, { width: 2 }));
+    }
+    nodes.push({ x, y: boxY, w, h: boxH, kind: 'node', label: step.label });
+    x += w + gap;
+  });
+
+  return decorateFigure(spec, { width, height, parts, boxes: { nodes, texts: [], segments } });
 }
 
 function renderPipeline(spec) {

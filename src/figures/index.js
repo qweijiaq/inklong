@@ -15,6 +15,9 @@ import { renderArchitecture } from './architecture.js';
 import { renderSequence } from './sequence.js';
 import { renderStateMachine } from './state-machine.js';
 import { renderTree } from './tree.js';
+import { renderVenn } from './venn.js';
+import { renderSwimlane } from './swimlane.js';
+import { renderNested } from './nested.js';
 import { escapeXml } from '../svg.js';
 import { figureA11yName } from './decor.js';
 
@@ -42,6 +45,9 @@ export const RENDERERS = {
   sequence: renderSequence,
   'state-machine': renderStateMachine,
   tree: renderTree,
+  venn: renderVenn,
+  swimlane: renderSwimlane,
+  nested: renderNested,
   infographic: (spec) => {
     if (!spec.svg) throw new Error('infographic 还没有渲染');
     const { width, height } = infographicSize(spec.svg);

@@ -63,6 +63,9 @@ export function assertShape(kind, data) {
       'mind-map',
       'pyramid',
       'funnel',
+      'venn',
+      'swimlane',
+      'nested',
     ];
     if (!allowed.includes(data.type)) {
       throw new Error(`未知图型：${data.type}，可选 ${allowed.join(' / ')}`);

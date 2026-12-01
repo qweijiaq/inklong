@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { PROVIDERS, findProvider } from './src/models.js';
 import { loadConfig, saveConfig, resolveModelConfig, publicConfig, dataDir, configFile } from './src/config.js';
 import { createModel, ping } from './src/llm.js';
-import { comprehend, writeScript, planFigure, critiqueFigure, reviewBook, verifyClaims, buildGlossary, mergeGlossary, researchTopic, planTopicOutline, planTrajectory, verifyTrajectory } from './src/pipeline/stages.js';
+import { comprehend, writeScript, planFigure, critiqueFigure, reviewBook, verifyClaims, buildGlossary, mergeGlossary, researchTopic, planTopicOutline, planTrajectory, verifyTrajectory, reviewFigureVisual } from './src/pipeline/stages.js';
 import { buildMarkdownBundle } from './src/markdown.js';
 import { buildFolioLayoutBundle } from './src/folio-layout.js';
 import { rasterizeSvg } from './src/raster.js';
@@ -30,7 +30,7 @@ import { hydrateInfographic } from './src/figures/infographic.js';
 import { sanitizeFigure, sanitizeJobVisuals } from './src/sanitize.js';
 import { lintFigure, autoFixFigure, figureQualityIssues, figureVarietyWarnings } from './src/pipeline/validate.js';
 import { renderFigure } from './src/figures/index.js';
-import { checkOcclusion } from './src/layout.js';
+import { checkOcclusion, relaxFigure } from './src/layout.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 const outDir = process.env.OUT_DIR ? path.resolve(process.env.OUT_DIR) : path.join(root, 'out');
@@ -44,9 +44,9 @@ const bookStore = new Map();
 const runningBooks = new Set();
 const runningJobs = new Set();
 const MAX_CHAPTER_CHARS = 60000;
-const DOC_VERSION = 4; // v3: 输出页不再写死 data-theme，跟随系统深浅色
+const DOC_VERSION = 5; // v5: 概念地图分层布局、因果链比例钳制、流程方向语义——旧作品启动时自动重排
 // 改动 src/pipeline/prompts.js 时手动 +1，避免旧缓存把新提示词顶掉。
-const PROMPT_VERSION = 'p3';
+const PROMPT_VERSION = 'p4';
 const MAX_SECTIONS = 20;
 const MAX_STOPS = 30;
 const MAX_RUNNING_JOBS = 2;
@@ -863,6 +863,40 @@ function pushJobLog(job, msg, limit = 400) {
   if (job.log.length > limit) job.log.splice(0, job.log.length - limit);
 }
 
+/**
+ * 视觉审稿人：把渲染好的图转 PNG 给多模态模型「看图」，不合格带着原因重画。
+ * off=关闭；auto=配了 visionModel 才启用；on=没配 visionModel 就用当前模型赌一把，
+ * 调用失败（模型不支持图片等）自动停用，不阻塞画图主流程。
+ */
+async function createVisualReviewer(job, cfg, signal) {
+  const saved = await loadConfig();
+  const mode = ['off', 'auto', 'on'].includes(saved.visualReview) ? saved.visualReview : 'off';
+  if (mode === 'off') return null;
+  if (mode === 'auto' && !saved.visionModel) return null;
+  const vCfg = await resolveModelConfig({
+    sessionId: job.config?.sessionId || `ses_${job.id}`,
+    ...(saved.visionModel ? { model: saved.visionModel } : {}),
+  });
+  const model = createJobModel(job, vCfg, signal);
+  const fontPath = await ttfFontPath();
+  let disabled = false;
+  return {
+    get active() { return !disabled; },
+    async review(block, svg, width, height) {
+      if (disabled) return { ok: true, issues: [] };
+      try {
+        const png = await rasterizeSvg(svg, width, height, { fontPath });
+        if (!png) return { ok: true, issues: [] }; // 没有 Chrome 时静默跳过
+        return await reviewFigureVisual(model, block, `data:image/png;base64,${png.toString('base64')}`);
+      } catch (err) {
+        disabled = true;
+        pushJobLog(job, `视觉审稿停用：${err.message}`);
+        return { ok: true, issues: [] };
+      }
+    },
+  };
+}
+
 async function runTopicResearch(job, signal) {
   try {
     job.status = 'running';
@@ -1075,6 +1109,7 @@ async function runJob(job, signal) {
     if (!cfg.apiKey && cfg.provider !== 'ollama') throw new Error('还没有填 API key');
     job.stats = job.stats || { calls: 0, input: 0, output: 0 };
     const model = createJobModel(job, cfg, signal);
+    const reviewer = await createVisualReviewer(job, cfg, signal);
     push(`使用 ${cfg.model}`);
 
     const { title, text } = job;
@@ -1167,22 +1202,40 @@ async function runJob(job, signal) {
           };
 
           const inspect = async (figure) => {
-            const issues = [...lintFigure(figure, block), ...figureQualityIssues(figure)];
-            if (issues.length > 0) return issues;
+            const lintIssues = [...lintFigure(figure, block), ...figureQualityIssues(figure)];
+            if (lintIssues.length > 0) return { issues: lintIssues, figure };
 
             const verdict = await critiqueFigure(model, block, figure);
-            if (!verdict.ok) return [verdict.reason || '图和这一节的主张对不上'];
+            if (!verdict.ok) return { issues: [verdict.reason || '图和这一节的主张对不上'], figure };
 
-            try {
-              const out = renderFigure(figure);
-              const overlap = checkOcclusion(out.boxes);
-              if (overlap.length > 0) {
-                return [`渲染后有 ${overlap.length} 处文字重叠，请减少节点数量、缩短标签`];
+            let current = figure;
+            let overlapCount = 0;
+            for (let relief = 0; relief <= 2; relief += 1) {
+              let out;
+              try {
+                out = renderFigure(current);
+              } catch (err) {
+                return { issues: [`图渲染失败：${err.message}`], figure: current };
               }
-            } catch (err) {
-              return [`图渲染失败：${err.message}`];
+              const overlap = checkOcclusion(out.boxes);
+              overlapCount = overlap.length;
+              if (overlap.length === 0) {
+                if (reviewer?.active) {
+                  const visual = await reviewer.review(block, out.svg, out.width, out.height);
+                  if (!visual.ok) {
+                    return { issues: visual.issues.map((s) => `视觉：${s}`), figure: current };
+                  }
+                }
+                return { issues: [], figure: current };
+              }
+              const relaxed = relaxFigure(current, relief + 1);
+              if (relaxed) {
+                push(`图 ${i + 1} 有 ${overlap.length} 处重叠，自动${relief === 0 ? '截短超长标签' : '精简节点数量'}后重查`);
+                current = relaxed;
+              }
+              // 该档无可放宽内容时继续下一档
             }
-            return [];
+            return { issues: [`渲染后有 ${overlapCount} 处文字重叠，请减少节点数量、缩短标签`], figure: current };
           };
 
           const fallbackOrder = (type) =>
@@ -1212,7 +1265,9 @@ async function runJob(job, signal) {
               firstType = r.figure.type;
               altTypes = fallbackOrder(firstType);
             }
-            issues = await inspect(r.figure);
+            const checked = await inspect(r.figure);
+            r.figure = checked.figure;
+            issues = checked.issues;
             if (issues.length === 0) return r;
             push(`图 ${i + 1} 第 ${attempt + 1} 次不合格：${issues.join('；')}`);
             if (attempt === 1 && altTypes.length > 0) {
@@ -1340,7 +1395,21 @@ async function runJob(job, signal) {
 
 async function refreshDocs() {
   for (const job of jobs.values()) {
-    if (!job.script || job.docVersion === DOC_VERSION) continue;
+    if (job.docVersion === DOC_VERSION) continue;
+    if (job.output === 'trajectory' && job.trajectory) {
+      try {
+        await writeFile(path.join(outDir, `trajectory-${job.id}.html`), renderTrajectory(job.trajectory, {
+          title: job.trajectory.title,
+          ogImage: job.trajectory.ogImage,
+        }), 'utf8');
+        job.docVersion = DOC_VERSION;
+        await saveJob(job);
+      } catch {
+        /* 旧轨迹渲染失败时保留原文件 */
+      }
+      continue;
+    }
+    if (!job.script) continue;
     try {
       await writeJobBook(job);
     } catch {
@@ -2246,7 +2315,7 @@ const server = http.createServer(async (req, res) => {
       const cfg = await resolveModelConfig({ sessionId: `ses_${job.id}` });
       const model = createModel(cfg);
       const current = job.figures?.[index]?.type;
-      const pool = ['architecture', 'sequence', 'state-machine', 'tree', 'scene', 'mind-map', 'matrix', 'flow', 'compare', 'causal-chain', 'concept-map', 'infographic', 'timeline', 'quantity', 'pyramid', 'funnel'];
+      const pool = ['architecture', 'sequence', 'state-machine', 'tree', 'scene', 'mind-map', 'matrix', 'flow', 'compare', 'causal-chain', 'concept-map', 'infographic', 'timeline', 'quantity', 'pyramid', 'funnel', 'venn', 'swimlane', 'nested'];
       const picks = requested && pool.includes(requested)
         ? [requested, ...pool.filter((t) => t !== requested).sort(() => Math.random() - 0.5).slice(0, 1)]
         : pool.filter((t) => t !== current).sort(() => Math.random() - 0.5).slice(0, 2);

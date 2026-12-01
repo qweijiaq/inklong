@@ -209,6 +209,19 @@
       </div>
 
       <div class="settings-card">
+        <h2>视觉审稿</h2>
+        <p class="hint">每张图渲染后转成 PNG，交给多模态模型「看图」审稿：重叠、失衡、重点不突出、与主张不符都会带着原因重画。会额外消耗调用；模型不支持图片时自动停用，不影响生成。</p>
+        <label for="visual-review">审稿模式</label>
+        <select id="visual-review" class="ui-input">
+          <option value="off">关闭：只做几何与文本检查</option>
+          <option value="auto">自动：填了视觉模型才启用（推荐）</option>
+          <option value="on">强制：用视觉模型或当前模型审</option>
+        </select>
+        <label for="vision-model">视觉模型（可选，同服务商下的支持图片的模型名）</label>
+        <input id="vision-model" class="ui-input" placeholder="例如 gemini-2.5-flash / qwen-vl-max，留空则用当前模型" autocomplete="off" />
+      </div>
+
+      <div class="settings-card">
         <h2>七牛云发布</h2>
         <p class="hint">把轨迹页上传到七牛，得到一个可以直接分享的静态链接。需要公开读的 bucket 和已绑定的域名。</p>
         <label for="qiniu-ak">AccessKey</label>

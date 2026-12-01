@@ -1,4 +1,4 @@
-const TYPES = ['concept-map', 'causal-chain', 'flow', 'compare', 'timeline', 'quantity', 'scene', 'infographic', 'matrix', 'mind-map', 'pyramid', 'funnel', 'architecture', 'sequence', 'state-machine', 'tree'];
+const TYPES = ['concept-map', 'causal-chain', 'flow', 'compare', 'timeline', 'quantity', 'scene', 'infographic', 'matrix', 'mind-map', 'pyramid', 'funnel', 'architecture', 'sequence', 'state-machine', 'tree', 'venn', 'swimlane', 'nested'];
 
 const WRAPPERS = ['figure', 'spec', 'diagram', 'data', 'result', 'output'];
 
@@ -228,6 +228,57 @@ export function normalizeFigure(raw) {
     const root = cleanNode(out.root || out.tree || out);
     if (!root) return null;
     out.root = root;
+  }
+
+  if (type === 'venn') {
+    const sets = (out.sets || []).map((s) => ({
+      label: pickLabel(s?.label ?? s?.name ?? ''),
+      items: (s?.items || []).map((i) => String(i).slice(0, 16)).filter(Boolean).slice(0, 4),
+    })).filter((s) => s.label);
+    if (sets.length < 2) return null;
+    out.sets = sets;
+    out.overlaps = (out.overlaps || [])
+      .map((o) => ({
+        between: (o?.between || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < sets.length).slice(0, 3),
+        label: String(o?.label ?? '').slice(0, 12),
+      }))
+      .filter((o) => o.label && o.between.length >= 2);
+  }
+
+  if (type === 'swimlane') {
+    const lanes = (out.lanes || [])
+      .map((l) => ({
+        label: pickLabel(l?.label ?? l?.name ?? ''),
+        steps: (l?.steps || [])
+          .map((s) => ({
+            text: String(s?.text ?? s?.label ?? s ?? '').trim().slice(0, 16),
+            ...(s && typeof s === 'object' && s.note ? { note: String(s.note).slice(0, 14) } : {}),
+          }))
+          .filter((s) => s.text)
+          .slice(0, 6),
+      }))
+      .filter((l) => l.label && l.steps.length);
+    if (lanes.length < 2 || lanes.length > 4) return null;
+    if (lanes.reduce((n, l) => n + l.steps.length, 0) > 12) return null;
+    out.lanes = lanes;
+    out.links = (out.links || [])
+      .map((k) => ({
+        from: String(k?.from ?? ''),
+        to: String(k?.to ?? ''),
+        ...(k?.label ? { label: String(k.label).slice(0, 10) } : {}),
+      }))
+      .filter((k) => k.from && k.to);
+  }
+
+  if (type === 'nested') {
+    const layers = (out.layers || [])
+      .map((l) => ({
+        label: String(l?.label ?? l?.name ?? l ?? '').slice(0, 14),
+        ...(l && typeof l === 'object' && l.note ? { note: String(l.note).slice(0, 18) } : {}),
+      }))
+      .filter((l) => l.label);
+    if (layers.length < 3 || layers.length > 5) return null;
+    out.layers = layers;
   }
 
   if (type === 'scene') {

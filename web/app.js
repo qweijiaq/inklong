@@ -840,6 +840,8 @@ async function loadState() {
   $('#folio-baseurl').value = data.config.folioBaseUrl || '';
   $('#folio-mode').value = data.config.folioMode === 'book' ? 'book' : 'series';
   $('#figure-style').value = data.config.figureStyle || 'standard';
+  $('#visual-review').value = data.config.visualReview || 'off';
+  $('#vision-model').value = data.config.visionModel || '';
   $('#folio-state').textContent = data.config.hasFolioToken
     ? '已保存 token（不显示）。发布时会创建一篇 folio 草稿并上传插图。'
     : '还没有保存 token。发布前先在 folio 登录，从浏览器本地存储复制 token。';
@@ -913,6 +915,8 @@ async function saveConfig() {
     model,
     baseUrl: $('#baseurl').value.trim() || p.baseUrl,
     figureStyle: $('#figure-style')?.value || 'standard',
+    visualReview: $('#visual-review')?.value || 'off',
+    visionModel: $('#vision-model')?.value.trim() || '',
     folioBaseUrl: $('#folio-baseurl').value.trim(),
     folioMode: $('#folio-mode').value,
   };

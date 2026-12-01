@@ -2,6 +2,13 @@ function trimBase(url) {
   return url.replace(/\/+$/, '');
 }
 
+/** data URI 拆成 mime + base64，供各家协议的图片块使用。 */
+function splitDataUri(uri) {
+  const m = /^data:([^;,]+);base64,(.+)$/s.exec(String(uri || ''));
+  if (!m) throw new Error('图片必须是 base64 data URI');
+  return { mime: m[1], data: m[2] };
+}
+
 class TruncatedError extends Error {
   constructor(model) {
     super(`模型输出被截断（${model} 达到输出长度上限），可换支持更长输出的模型`);
@@ -75,7 +82,13 @@ async function withTruncationRetry(cfg, once, { canEscalate, initial, ceiling = 
 function openaiModel(cfg) {
   return {
     name: cfg.model,
-    async complete({ system, prompt, timeoutMs = 180000, attempts = 3, signal }) {
+    async complete({ system, prompt, image, timeoutMs = 180000, attempts = 3, signal }) {
+      const userContent = image
+        ? [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: image } },
+          ]
+        : prompt;
       const data = await postJSON(
         `${trimBase(cfg.baseUrl)}/chat/completions`,
         { authorization: `Bearer ${cfg.apiKey}`, ...(cfg.headers || {}) },
@@ -84,7 +97,7 @@ function openaiModel(cfg) {
           temperature: 0.4,
           messages: [
             { role: 'system', content: system },
-            { role: 'user', content: prompt },
+            { role: 'user', content: userContent },
           ],
         },
         timeoutMs,
@@ -110,11 +123,12 @@ function openaiModel(cfg) {
 function anthropicModel(cfg) {
   return {
     name: cfg.model,
-    async complete({ system, prompt, timeoutMs = 180000, attempts = 3, maxTokens = 8192, signal }) {
+    async complete({ system, prompt, image, timeoutMs = 180000, attempts = 3, maxTokens = 8192, signal }) {
       const providerAuth =
         cfg.provider === 'opencode-go' || cfg.provider === 'opencode'
           ? { authorization: `Bearer ${cfg.apiKey}` }
           : { 'x-api-key': cfg.apiKey };
+      const imageBlock = image ? (() => { const { mime, data } = splitDataUri(image); return { type: 'image', source: { type: 'base64', media_type: mime, data } }; })() : null;
       return withTruncationRetry(cfg, async (budget) => {
         const data = await postJSON(
           `${trimBase(cfg.baseUrl)}/v1/messages`,
@@ -128,7 +142,7 @@ function anthropicModel(cfg) {
             max_tokens: budget,
             temperature: 0.4,
             system,
-            messages: [{ role: 'user', content: prompt }],
+            messages: [{ role: 'user', content: imageBlock ? [imageBlock, { type: 'text', text: prompt }] : prompt }],
           },
           timeoutMs,
           attempts,
@@ -154,14 +168,15 @@ function anthropicModel(cfg) {
 function googleModel(cfg) {
   return {
     name: cfg.model,
-    async complete({ system, prompt, timeoutMs = 180000, attempts = 3, maxTokens = 8192, signal }) {
+    async complete({ system, prompt, image, timeoutMs = 180000, attempts = 3, maxTokens = 8192, signal }) {
       const url = `${trimBase(cfg.baseUrl)}/v1beta/models/${encodeURIComponent(
         cfg.model,
       )}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+      const imagePart = image ? (() => { const { mime, data } = splitDataUri(image); return { inlineData: { mimeType: mime, data } }; })() : null;
       return withTruncationRetry(cfg, async (budget) => {
         const data = await postJSON(url, { ...(cfg.headers || {}) }, {
           systemInstruction: { parts: [{ text: system }] },
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          contents: [{ role: 'user', parts: imagePart ? [imagePart, { text: prompt }] : [{ text: prompt }] }],
           generationConfig: {
             temperature: 0.4,
             responseMimeType: 'application/json',
