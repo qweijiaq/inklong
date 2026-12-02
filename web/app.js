@@ -1499,9 +1499,12 @@ async function downloadXhsZip(id, btn) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ id, count: 18 }),
     });
-    downloadBlob(await res.blob(), `xhs-${id}.zip`);
+    const isHtml = res.headers.get('x-xhs-html') === 'true';
     const cards = res.headers.get('x-xhs-cards') || '18';
-    uiToast(`已导出 ${cards} 张，解开 ZIP 直接上传`);
+    downloadBlob(await res.blob(), `xhs-${id}${isHtml ? '-html' : ''}.zip`);
+    uiToast(isHtml
+      ? `已导出 ${cards} 张 HTML 卡片（本机没装 Chrome，走降级）：用浏览器打开 preview.html 逐张截图即可`
+      : `已导出 ${cards} 张，解开 ZIP 直接上传`);
   } catch (err) {
     uiAlert(err.message);
   } finally {

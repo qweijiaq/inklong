@@ -12,7 +12,7 @@ import { comprehend, writeScript, planFigure, critiqueFigure, reviewBook, verify
 import { buildMarkdownBundle } from './src/markdown.js';
 import { buildFolioLayoutBundle } from './src/folio-layout.js';
 import { rasterizeSvg } from './src/raster.js';
-import { renderXhsZip } from './src/xhs.js';
+import { renderXhsZip, renderXhsHtmlZip } from './src/xhs.js';
 import { coverSvg } from './src/cover.js';
 import { publishBookToFolio, publishLayoutToFolio } from './src/folio-publish.js';
 import { pdfToText, epubToText, splitChapters } from './src/ingest.js';
@@ -1649,14 +1649,25 @@ const server = http.createServer(async (req, res) => {
       const job = jobs.get(id);
       if (!job || !job.trajectory) return send(res, 404, { error: '还没有生成好的轨迹' });
       try {
-        const { buffer, cards } = await renderXhsZip({
-          trajectory: job.trajectory,
-          max: count,
-          fontPath: path.join(outDir, 'LXGWWenKai-subset.woff2'),
-        });
-        job.xhs = { cards, count, at: new Date().toISOString() };
+        let buffer; let cards; let htmlFallback = false;
+        try {
+          ({ buffer, cards } = await renderXhsZip({
+            trajectory: job.trajectory,
+            max: count,
+            fontPath: path.join(outDir, 'LXGWWenKai-subset.woff2'),
+          }));
+        } catch (err) {
+          // 没装 Chrome 或截图失败：降级为 HTML 卡组（每张 1080×1440，浏览器打开自行截图）
+          pushJobLog(job, `小红书 PNG 导出失败，改用 HTML 卡组：${err.message}`);
+          ({ buffer, cards } = await renderXhsHtmlZip(job.trajectory, {
+            max: count,
+            fontPath: path.join(outDir, 'LXGWWenKai-subset.woff2'),
+          }));
+          htmlFallback = true;
+        }
+        job.xhs = { cards, count, at: new Date().toISOString(), html: htmlFallback };
         await saveJob(job);
-        sendZipBuffer(res, `xhs-${id}.zip`, buffer, { 'x-xhs-cards': String(cards) });
+        sendZipBuffer(res, `xhs-${id}${htmlFallback ? '-html' : ''}.zip`, buffer, { 'x-xhs-cards': String(cards), 'x-xhs-html': String(htmlFallback) });
         return undefined;
       } catch (err) {
         return send(res, 500, { error: `小红书卡组导出失败：${err.message}` });
