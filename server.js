@@ -1120,6 +1120,7 @@ async function runJob(job, signal) {
     job.docVersion = DOC_VERSION;
     job.warnings = warnings;
     push('完成');
+    await saveJob(job); // 先落盘 done，自检期间服务被重启也不会把已完成的长文留在 running
 
     try {
       const review = await reviewBook(model, reviewSource, job.script);
