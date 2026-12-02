@@ -4,6 +4,20 @@
 
 当前状态：**v0.5**——生成网页长文；支持示例长文、粘贴文本、上传 PDF/EPUB，以及直接输入一个概念。旧的页式 PDF / Folio 导出保留为遗留能力，不再是主路径。
 
+> Compile any topic or book into a scrollable illustrated long-read — text retold, relationships drawn as hand-drawn SVG diagrams. Local-first, zero framework.
+
+## 环境要求
+
+- **Node.js 20+**（用到 `AbortSignal.timeout` 等新特性）；`npm install` 装四个运行时依赖（jszip / pdfjs / qiniu / @antv-infographic）即可跑工作台。只做「构建/校验示例长文」则零依赖，`node scripts/build.js` 直接可跑。
+- 可选：本机 **Google Chrome**——导出 PNG 插图、小红书卡组、OG 分享图会用到无头截图；没有 Chrome 时相关功能自动降级（如小红书导出改出 HTML 卡组）。
+- 一个 OpenAI 兼容 / Anthropic / Gemini 协议的模型服务商 key（DeepSeek、Kimi、通义、OpenRouter 等均可，见「支持的服务商」）。
+
+## 隐私与安全
+
+- 模型 key、七牛/Folio token 只写进本机 `.data/config.json`，该目录已在 `.gitignore` 内，**不会被提交**。
+- 设置页的「下载脱敏备份」会清掉所有密钥，可安全外发排障；完整备份只放本机。
+- 服务只监听 `127.0.0.1`，并校验 Host/Origin，拒绝跨站与 DNS rebinding 访问。
+
 ## 本地工作台
 
 ```bash
