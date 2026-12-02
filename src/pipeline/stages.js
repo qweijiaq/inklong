@@ -709,23 +709,47 @@ export async function verifyTrajectory(model, { trajectory, sourceText }) {
   };
 }
 
+// 按图型给审稿人划能力边界：画不出的元素不构成否决理由（scene 是重灾区，单独写细）。
+const FIGURE_CAPABILITY_NOTES = {
+  scene: '只能画 1-2 个人物姿态（推/挡/够不着/面对/搬）、道具图标（钟、购物车、门、手机、货架、天平、气泡等）、对话气泡和短标签。画不出水面线、台阶高度、仪表盘、剖面、曲线——这些不是否决理由。只查：人-道具-标签的指向是否读得通、箭头方向、文字溢出与失衡。',
+  flow: '编号步骤卡片 + 箭头（横向/纵向/流水线）。画不出趋势曲线和面积图；"起伏、停滞"只能靠卡片文字表达，不算缺陷。',
+  timeline: '一条轴 + 里程碑点。画不出面积图、双轴；等距点是常态，只有与主张明显矛盾才提。',
+  quantity: '单系列柱状或折线。画不出多轴、堆叠、双系列对照；轴标签与数据类别是否匹配可以提。',
+  compare: '左右/上下两卡、天平、表格式。天平只能表达一边更重；画不出连续数值轴。',
+  infographic: 'AntV 生成的卡片流程图（row/column 模板）。只查整体排布、文字溢出与裁断，不要求自定义图形。',
+  'concept-map': '圆角框 + 带方向边，按边方向分层排布。画不出背景图和坐标系；跨列绕行线是正常设计。',
+  'causal-chain': '框 + 箭头按链序换行。画不出曲线和面积；等宽框不必然失衡。',
+  matrix: '2×2 四象限 + 轴标签。不要要求更多格子或连续刻度。',
+  'mind-map': '中心 + 分支 + 叶子（树/放射/双侧）。不要要求分支之间的连线。',
+  pyramid: '由宽到窄的同心梯形层。不要要求数据轴和精确比例。',
+  funnel: '逐层收窄 + 转化注记。不要要求曲线或面积。',
+  architecture: '分组列 + 定向边。不要要求物理拓扑或机房图。',
+  sequence: '生命线 + 消息箭头。不要要求把循环嵌套画成回路图形。',
+  'state-machine': '状态节点 + 转移箭头。不要要求时间轴排布。',
+  tree: '层级树（≤5 层 ×6 支）。不要要求跨分支连线。',
+  venn: '2-3 个圆 + 交集区共享项。不要要求更多集合或精确面积比例。',
+  swimlane: '2-4 条泳道 + 步骤卡 + 跨道箭头。不要要求甘特时间刻度。',
+  nested: '3-5 层同心层，最内层是重点。不要要求每层详细注记。',
+};
+
 const FIGURE_VISUAL_SYSTEM = `你是手绘风格图解的「布局」审稿人。你会看到一张渲染好的图。只审布局与可读性，以下五项才是否决理由：
 1. 文字互相重叠、被线/框压住、小到不可读、被画布裁断；
 2. 大片空白导致重心严重偏移（内容只挤在一条窄带里、四周大面积空）；
 3. 有视觉重点（focus）却完全看不出来；
 4. 箭头方向或关系线读不通（指向不明、闭环看不出、两条线重合）；
 5. 图例/编号与图中对不上。
+提示里会给出这张图所用图型的能力边界：**超出该图型能力的元素（画不出的具象物体、别的图表形式）一律不是否决理由**；抽象关系用框和线表达是合格的。
 明确不要做的事：
-- 不要要求图里画出它画不出的具象物体（脑剖面、曲线、插画）——抽象关系图用框和线表达是合格的；
 - 不要建议换图型或补充新内容——内容对错由另一路文本审稿负责；
 - 不要挑剔画风、配色和轻微不对称。
 只否决影响读懂的问题；拿不准就放行。输出 JSON：合格 {"ok":true}；不合格 {"ok":false,"issues":["…","…"]}，最多 3 条、每条不超过 30 字，写清位置和改法（模型能改的：调节点数、短标签、标 focus、换 variant/方向）。`;
 
-export async function reviewFigureVisual(model, block, dataUri) {
+export async function reviewFigureVisual(model, block, dataUri, figureType = '', variant = '') {
+  const note = FIGURE_CAPABILITY_NOTES[figureType] || '通用关系图：用框、线、图标表达关系，画不出的具象物体不算缺陷。';
   const raw = await model.complete({
     stage: 'figure-visual-review',
     system: FIGURE_VISUAL_SYSTEM,
-    prompt: `这一节的主张：${block?.claim || block?.title || ''}\n视觉任务：${block?.visual || ''}\n\n请审稿这张手绘风格图（见图）。`,
+    prompt: `这一节的主张：${block?.claim || block?.title || ''}\n视觉任务：${block?.visual || ''}\n图型：${figureType || '未知'}${variant ? '/' + variant : ''}。能力边界：${note}\n\n请审稿这张手绘风格图（见图）。`,
     image: dataUri,
     timeoutMs: 120000,
     attempts: 1,

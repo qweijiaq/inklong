@@ -67,7 +67,7 @@ for (const { fig, i } of targets) {
       console.log(`第 ${i + 1} 节：无法截图（没找到本机 Chrome），跳过`);
       continue;
     }
-    const verdict = await reviewFigureVisual(model, block, `data:image/png;base64,${png.toString('base64')}`);
+    const verdict = await reviewFigureVisual(model, block, `data:image/png;base64,${png.toString('base64')}`, fig.type, fig.variant);
     if (verdict.ok) {
       passed += 1;
       console.log(`第 ${i + 1} 节（${fig.type}）：✓ 通过`);

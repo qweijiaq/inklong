@@ -640,12 +640,12 @@ async function createVisualReviewer(job, cfg, signal) {
   let disabled = false;
   return {
     get active() { return !disabled; },
-    async review(block, svg, width, height) {
+    async review(block, svg, width, height, figureType, variant) {
       if (disabled) return { ok: true, issues: [] };
       try {
         const png = await rasterizeSvg(svg, width, height, { fontPath });
         if (!png) return { ok: true, issues: [] }; // 没有 Chrome 时静默跳过
-        return await reviewFigureVisual(model, block, `data:image/png;base64,${png.toString('base64')}`);
+        return await reviewFigureVisual(model, block, `data:image/png;base64,${png.toString('base64')}`, figureType, variant);
       } catch (err) {
         disabled = true;
         pushJobLog(job, `视觉审稿停用：${err.message}`);
@@ -979,7 +979,7 @@ async function runJob(job, signal) {
               overlapCount = overlap.length;
               if (overlap.length === 0) {
                 if (reviewer?.active) {
-                  const visual = await reviewer.review(block, out.svg, out.width, out.height);
+                  const visual = await reviewer.review(block, out.svg, out.width, out.height, current.type, current.variant);
                   if (!visual.ok) {
                     return { issues: visual.issues.map((s) => `视觉：${s}`), figure: current };
                   }
