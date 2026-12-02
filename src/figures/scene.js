@@ -208,11 +208,7 @@ function renderActionPanel(panel, ox, oy, parts, texts) {
 
 
 function drawSetting(setting, ox, oy, parts) {
-  if (setting === 'indoor') {
-    parts.push(
-      `<g opacity=".45"><rect x="${ox + 26}" y="${oy + 34}" width="46" height="38" rx="3" fill="none" stroke="${tokens.line}" stroke-width="1.4"/><path d="M${ox + 49},${oy + 34} V${oy + 72} M${ox + 26},${oy + 53} H${ox + 72}" stroke="${tokens.line}" stroke-width="1.2"/></g>`,
-    );
-  } else if (setting === 'night') {
+  if (setting === 'night') {
     parts.push(
       `<g opacity=".55"><path d="M${ox + PANEL_W - 62},${oy + 44} a16,16 0 1,0 12,26 a13,13 0 1,1 -12,-26 Z" fill="${tokens.surface2}" stroke="${tokens.line}" stroke-width="1.4"/><circle cx="${ox + 46}" cy="${oy + 38}" r="1.4" fill="${tokens.line}"/><circle cx="${ox + 72}" cy="${oy + 56}" r="1.2" fill="${tokens.line}"/><circle cx="${ox + 96}" cy="${oy + 40}" r="1.4" fill="${tokens.line}"/></g>`,
     );

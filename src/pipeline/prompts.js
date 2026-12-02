@@ -215,7 +215,7 @@ export const FIGURE_MENU = `
   {"caption":"...","actor":{"part":"person","pose":"push","label":"赶工的人"},"action":"push","object":{"part":"cart","label":"一堆任务"},"extra":[{"part":"clock","label":"截止日"}]}
   action 可选：push（推）/ block（被挡）/ reach（够不着）/ face（面对）/ carry（搬）。
   extra 是可选的陪衬零件（最多 2 个），只放道具/环境，不要用它写台词；需要人物说话用 partner + dialogue。background 可选 none，不写会自动画一条地面线。
-  setting 可选 indoor（室内）/ outdoor（户外）/ night（夜晚）/ rain（下雨），默认无背景。
+  setting 可选 outdoor（户外）/ night（夜晚）/ rain（下雨），默认无背景（只画一条地面线）。
   多人围坐用 crowd:[{label}]（最多 4 人），默认前面会画一张桌子；table:false 可关掉。
   需要两个人对话时用 partner + dialogue：[{who:"actor"|"partner","text":"..."}]，例如
   {"actor":{"part":"person","label":"我"},"partner":{"part":"person","label":"同事"},"dialogue":[{"who":"actor","text":"这版还没好"},{"who":"partner","text":"那先发旧版"}]}

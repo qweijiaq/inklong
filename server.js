@@ -45,7 +45,7 @@ const runningJobs = new Set();
 const MAX_CHAPTER_CHARS = 60000;
 const DOC_VERSION = 6; // v6: concept-map 长链蛇形换行，旧作品启动时重排
 // 改动 src/pipeline/prompts.js 时手动 +1，避免旧缓存把新提示词顶掉。
-const PROMPT_VERSION = 'p5';
+const PROMPT_VERSION = 'p6';
 const MAX_SECTIONS = 20;
 const MAX_STOPS = 30;
 const MAX_RUNNING_JOBS = 2;
