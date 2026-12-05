@@ -1,0 +1,188 @@
+{
+  "samples": 30,
+  "types": 18,
+  "occluded": 0,
+  "broken": 0,
+  "perType": {
+    "architecture/layers": {
+      "ok": true,
+      "w": 976,
+      "h": 604,
+      "overlap": 0
+    },
+    "causal-chain": {
+      "ok": true,
+      "w": 305,
+      "h": 220,
+      "overlap": 0
+    },
+    "causal-chain/grid": {
+      "ok": true,
+      "w": 426,
+      "h": 490,
+      "overlap": 0
+    },
+    "causal-chain/linear": {
+      "ok": true,
+      "w": 370,
+      "h": 352,
+      "overlap": 0
+    },
+    "compare": {
+      "ok": true,
+      "w": 456,
+      "h": 198,
+      "overlap": 0
+    },
+    "compare/columns": {
+      "ok": true,
+      "w": 480,
+      "h": 330,
+      "overlap": 0
+    },
+    "compare/scale": {
+      "ok": true,
+      "w": 680,
+      "h": 462,
+      "overlap": 0
+    },
+    "concept-map": {
+      "ok": true,
+      "w": 450,
+      "h": 278,
+      "overlap": 0
+    },
+    "concept-map/hub": {
+      "ok": true,
+      "w": 420,
+      "h": 614,
+      "overlap": 0
+    },
+    "flow": {
+      "ok": true,
+      "w": 420,
+      "h": 428,
+      "overlap": 0
+    },
+    "flow/vertical": {
+      "ok": true,
+      "w": 420,
+      "h": 720,
+      "overlap": 0
+    },
+    "flow/pipeline": {
+      "ok": true,
+      "w": 984,
+      "h": 322,
+      "overlap": 0
+    },
+    "matrix": {
+      "ok": true,
+      "w": 660,
+      "h": 540,
+      "overlap": 0
+    },
+    "mind-map": {
+      "ok": true,
+      "w": 539,
+      "h": 414,
+      "overlap": 0
+    },
+    "mind-map/radial": {
+      "ok": true,
+      "w": 680,
+      "h": 732,
+      "overlap": 0
+    },
+    "pyramid": {
+      "ok": true,
+      "w": 620,
+      "h": 300,
+      "overlap": 0
+    },
+    "quantity": {
+      "ok": true,
+      "w": 520,
+      "h": 250,
+      "overlap": 0
+    },
+    "quantity/line": {
+      "ok": true,
+      "w": 520,
+      "h": 402,
+      "overlap": 0
+    },
+    "scene": {
+      "ok": true,
+      "w": 392,
+      "h": 352,
+      "overlap": 0
+    },
+    "scene/split": {
+      "ok": true,
+      "w": 392,
+      "h": 484,
+      "overlap": 0
+    },
+    "scene/helm-view": {
+      "ok": true,
+      "w": 392,
+      "h": 484,
+      "overlap": 0
+    },
+    "sequence/vertical": {
+      "ok": true,
+      "w": 1036,
+      "h": 710,
+      "overlap": 0
+    },
+    "timeline": {
+      "ok": true,
+      "w": 521,
+      "h": 210,
+      "overlap": 0
+    },
+    "timeline/horizontal": {
+      "ok": true,
+      "w": 543,
+      "h": 342,
+      "overlap": 0
+    },
+    "venn": {
+      "ok": true,
+      "w": 456,
+      "h": 336,
+      "overlap": 0
+    },
+    "swimlane": {
+      "ok": true,
+      "w": 464,
+      "h": 318,
+      "overlap": 0
+    },
+    "nested": {
+      "ok": true,
+      "w": 442,
+      "h": 316,
+      "overlap": 0
+    },
+    "funnel": {
+      "ok": true,
+      "w": 620,
+      "h": 300,
+      "overlap": 0
+    },
+    "tree": {
+      "ok": true,
+      "w": 620,
+      "h": 328,
+      "overlap": 0
+    },
+    "state-machine": {
+      "ok": true,
+      "w": 822,
+      "h": 198,
+      "overlap": 0
+    }
+  }
+}

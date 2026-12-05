@@ -1,0 +1,1392 @@
+[
+ {
+  "type": "architecture",
+  "variant": "layers",
+  "title": "Fiber 对象剖面：字段与三个指针",
+  "caption": "上半是数据字段，下半三个指针决定遍历走向。",
+  "density": "rich",
+  "focus": "child",
+  "nodes": [
+   {
+    "id": "type",
+    "label": "type",
+    "group": "数据字段",
+    "note": "组件类型"
+   },
+   {
+    "id": "props",
+    "label": "props",
+    "group": "数据字段"
+   },
+   {
+    "id": "state",
+    "label": "state",
+    "group": "数据字段",
+    "note": "memoizedState"
+   },
+   {
+    "id": "lanes",
+    "label": "lanes",
+    "group": "数据字段",
+    "note": "优先级"
+   },
+   {
+    "id": "flags",
+    "label": "flags",
+    "group": "数据字段",
+    "note": "副作用标记"
+   },
+   {
+    "id": "child",
+    "label": "child",
+    "group": "三个指针"
+   },
+   {
+    "id": "sibling",
+    "label": "sibling",
+    "group": "三个指针"
+   },
+   {
+    "id": "return",
+    "label": "return",
+    "group": "三个指针"
+   },
+   {
+    "id": "alternate",
+    "label": "alternate",
+    "group": "双缓冲"
+   },
+   {
+    "id": "childNode",
+    "label": "子节点",
+    "group": "指向目标"
+   },
+   {
+    "id": "siblingNode",
+    "label": "兄弟节点",
+    "group": "指向目标"
+   },
+   {
+    "id": "returnNode",
+    "label": "父节点",
+    "group": "指向目标"
+   },
+   {
+    "id": "otherTree",
+    "label": "另一棵树",
+    "group": "指向目标"
+   }
+  ],
+  "edges": [
+   {
+    "from": "child",
+    "to": "childNode",
+    "label": "指向第一个子节点"
+   },
+   {
+    "from": "sibling",
+    "to": "siblingNode",
+    "label": "指向下一个兄弟"
+   },
+   {
+    "from": "return",
+    "to": "returnNode",
+    "label": "指回父节点"
+   },
+   {
+    "from": "alternate",
+    "to": "otherTree",
+    "label": "虚接另一棵树的自己"
+   }
+  ],
+  "annotations": [
+   {
+    "text": "深度优先先往这里走",
+    "at": "child",
+    "icon": "arrow"
+   },
+   {
+    "text": "虚线：双缓冲的旧树自己",
+    "at": "alternate",
+    "icon": "link"
+   }
+  ],
+  "takeaway": "Fiber 是被对象化的调用栈帧，位置因此可保存。",
+  "style": "rich"
+ },
+ {
+  "type": "causal-chain",
+  "title": "学习到改变，每转一层都在流失",
+  "caption": "从最宽的学习入口看起，盯住最窄的改变出口",
+  "nodes": [
+   {
+    "id": "learn",
+    "label": "学习量"
+   },
+   {
+    "id": "think",
+    "label": "思考量"
+   },
+   {
+    "id": "act",
+    "label": "行动量"
+   },
+   {
+    "id": "change",
+    "label": "改变量"
+   }
+  ],
+  "edges": [
+   {
+    "from": "learn",
+    "to": "think",
+    "note": "最宽入口，大量流"
+   },
+   {
+    "from": "think",
+    "to": "act",
+    "note": "继续流失：只想不"
+   },
+   {
+    "from": "act",
+    "to": "change",
+    "emphasis": true,
+    "note": "最窄出口，权重最"
+   }
+  ]
+ },
+ {
+  "type": "causal-chain",
+  "title": "两条支链：优先级中断 vs 时间切片",
+  "caption": "顺着 Lane 往下看，两条链在「让出」处并不相交。",
+  "variant": "grid",
+  "density": "rich",
+  "focus": "Lane 位掩码",
+  "nodes": [
+   {
+    "id": "lane",
+    "label": "Lane 位掩码"
+   },
+   {
+    "id": "priority",
+    "label": "高优先级插队"
+   },
+   {
+    "id": "invalidate",
+    "label": "旧 render 作废"
+   },
+   {
+    "id": "redo",
+    "label": "重做新结果"
+   },
+   {
+    "id": "scheduler",
+    "label": "Scheduler 切片"
+   },
+   {
+    "id": "yield",
+    "label": "到帧预算让出"
+   },
+   {
+    "id": "respond",
+    "label": "浏览器响应输入"
+   }
+  ],
+  "edges": [
+   {
+    "from": "lane",
+    "to": "priority",
+    "emphasis": true,
+    "note": "位掩码比较先后"
+   },
+   {
+    "from": "priority",
+    "to": "invalidate",
+    "note": "打断进行中的 r"
+   },
+   {
+    "from": "invalidate",
+    "to": "redo",
+    "note": "按新优先级重算"
+   },
+   {
+    "from": "lane",
+    "to": "scheduler",
+    "note": "据此判断先处理谁"
+   },
+   {
+    "from": "scheduler",
+    "to": "yield",
+    "note": "宏任务切段"
+   },
+   {
+    "from": "yield",
+    "to": "respond",
+    "note": "交还主线程"
+   }
+  ],
+  "annotations": [
+   {
+    "text": "作废来自优先级中断，不是切片",
+    "at": "旧 render 作废",
+    "icon": "warning"
+   },
+   {
+    "text": "让出是 Scheduler 主动交还，与作废无关",
+    "at": "到帧预算让出",
+    "icon": "clock"
+   }
+  ],
+  "takeaway": "可中断是能力，优先级与调度才决定这份能力用在哪。",
+  "style": "rich"
+ },
+ {
+  "type": "causal-chain",
+  "title": "四步都没错，总分却少拿4分",
+  "variant": "linear",
+  "density": "rich",
+  "nodes": [
+   {
+    "id": "n1",
+    "label": "我有占优策略"
+   },
+   {
+    "id": "n2",
+    "label": "对方也有"
+   },
+   {
+    "id": "n3",
+    "label": "都选背叛"
+   },
+   {
+    "id": "n4",
+    "label": "总分仅2分"
+   }
+  ],
+  "edges": [
+   {
+    "from": "n1",
+    "to": "n2",
+    "label": "同样适用",
+    "note": "对称的收益结构"
+   },
+   {
+    "from": "n2",
+    "to": "n3",
+    "label": "同时触发",
+    "note": "谁先让步谁吃亏"
+   },
+   {
+    "from": "n3",
+    "to": "n4",
+    "label": "导致",
+    "emphasis": true,
+    "note": "合作可得6分"
+   }
+  ],
+  "focus": "总分仅2分",
+  "annotations": [
+   {
+    "text": "单拎出来每一步都无可指摘",
+    "at": "我有占优策略",
+    "icon": "check"
+   },
+   {
+    "text": "比合作少4分，这就是落差",
+    "at": "总分仅2分",
+    "icon": "chart"
+   }
+  ],
+  "takeaway": "困局的成因不在人，在共同的收益结构。",
+  "caption": "盯住末端：四步都正确，总分却少了4分",
+  "style": "rich"
+ },
+ {
+  "type": "compare",
+  "title": "享受不取消，只把顺序换过来",
+  "caption": "看左右两栏：同样两件事，只差先后顺序",
+  "left": {
+   "title": "先娱乐（原顺序）",
+   "items": [
+    "先娱乐：立刻享受",
+    "任务拖到后面",
+    "越拖越焦虑，靠对抗硬扛"
+   ],
+   "tone": "info"
+  },
+  "right": {
+   "title": "后娱乐（新顺序）",
+   "items": [
+    "先任务：完成重要事情",
+    "享受放到之后，不取消",
+    "理智脑只安排顺序，不对抗"
+   ],
+   "tone": "info"
+  }
+ },
+ {
+  "type": "compare",
+  "variant": "columns",
+  "title": "镜头朝外解题，朝内看自己怎么想",
+  "caption": "看两栏的“对象”和“问句”，差别只在镜头方向。",
+  "left": {
+   "title": "普通认知：镜头朝外",
+   "items": [
+    "对象：桌上的题目",
+    "做：学习、理解、记忆、运算",
+    "问：这题怎么解"
+   ],
+   "tone": "info"
+  },
+  "right": {
+   "title": "元认知：镜头朝内",
+   "items": [
+    "对象：自己的思考过程",
+    "做：监控、检查、调整",
+    "问：我为什么这样想"
+   ],
+   "tone": "highlight"
+  },
+  "focus": "元认知：镜头朝内",
+  "annotations": [
+   {
+    "text": "力气都花在题目上，看不见自己的思路",
+    "at": "普通认知：镜头朝外",
+    "icon": "search"
+   },
+   {
+    "text": "同一支镜头掉头，照见自己的思考过程",
+    "at": "元认知：镜头朝内",
+    "icon": "refresh"
+   }
+  ],
+  "takeaway": "不是谁高谁低，只是镜头方向不同。",
+  "density": "rich",
+  "style": "rich"
+ },
+ {
+  "type": "compare",
+  "variant": "scale",
+  "title": "被动到主动：元认知的转折点",
+  "caption": "看天平往哪边倾：右侧的主动反观才是分水岭",
+  "left": {
+   "title": "被动：被批评才反思",
+   "items": [
+    "威胁触发才亮灯",
+    "疼了才缩手",
+    "被推着走"
+   ],
+   "tone": "info"
+  },
+  "right": {
+   "title": "主动：顺境也反观",
+   "items": [
+    "无人要求也开第三视角",
+    "白板写“我哪可能错”",
+    "自己掌舵"
+   ],
+   "tone": "highlight"
+  },
+  "tilt": 0.6,
+  "focus": "主动：顺境也反观",
+  "annotations": [
+   {
+    "text": "威胁一撤，反思就熄灭",
+    "at": "被动：被批评才反思",
+    "icon": "warning"
+   },
+   {
+    "text": "白板上的第三视角，才是掌舵",
+    "at": "主动：顺境也反观",
+    "icon": "eye"
+   }
+  ],
+  "takeaway": "疼了才缩手是被动，顺境自省才是掌舵。",
+  "density": "rich",
+  "style": "rich"
+ },
+ {
+  "type": "concept-map",
+  "title": "情绪开关拨向趋利或避害两条路",
+  "caption": "看中间的开关，一边通向接近，一边通向逃离",
+  "nodes": [
+   {
+    "id": "brain",
+    "label": "情绪脑",
+    "fill": "#F3E8D9"
+   },
+   {
+    "id": "feeling",
+    "label": "感受",
+    "fill": "#FBE7C6"
+   },
+   {
+    "id": "switch",
+    "label": "情绪开关",
+    "fill": "#FFD79A"
+   },
+   {
+    "id": "approach",
+    "label": "趋利·接近",
+    "fill": "#D6EFD8"
+   },
+   {
+    "id": "avoid",
+    "label": "避害·逃离",
+    "fill": "#F7D6D6"
+   }
+  ],
+  "edges": [
+   {
+    "from": "brain",
+    "to": "feeling",
+    "label": "产生"
+   },
+   {
+    "from": "feeling",
+    "to": "switch",
+    "label": "拨动"
+   },
+   {
+    "from": "switch",
+    "to": "approach",
+    "label": "导向"
+   },
+   {
+    "from": "switch",
+    "to": "avoid",
+    "label": "导向"
+   },
+   {
+    "from": "approach",
+    "to": "avoid",
+    "label": "对比"
+   }
+  ]
+ },
+ {
+  "type": "concept-map",
+  "variant": "hub",
+  "title": "四条路都指向同一块注意力仪表",
+  "caption": "看四条线汇到中心的同一个指针上",
+  "density": "rich",
+  "focus": "监控注意力",
+  "nodes": [
+   {
+    "id": "monitor",
+    "label": "监控注意力",
+    "fill": "#FDE68A"
+   },
+   {
+    "id": "learn",
+    "label": "学习前人智慧"
+   },
+   {
+    "id": "review",
+    "label": "复盘经历"
+   },
+   {
+    "id": "partner",
+    "label": "灵魂伴侣"
+   },
+   {
+    "id": "meditate",
+    "label": "冥想"
+   }
+  ],
+  "edges": [
+   {
+    "from": "learn",
+    "to": "monitor",
+    "label": "教材式输入"
+   },
+   {
+    "from": "review",
+    "to": "monitor",
+    "label": "事后回看"
+   },
+   {
+    "from": "partner",
+    "to": "monitor",
+    "label": "实时提醒"
+   },
+   {
+    "from": "meditate",
+    "to": "monitor",
+    "label": "闭眼练习"
+   }
+  ],
+  "annotations": [
+   {
+    "text": "指针偏了就伸手拉回",
+    "at": "监控注意力",
+    "icon": "compass"
+   },
+   {
+    "text": "在你走神时替你看一眼",
+    "at": "灵魂伴侣",
+    "icon": "eye"
+   }
+  ],
+  "takeaway": "练元认知，练的就是拉回注意力",
+  "style": "rich"
+ },
+ {
+  "type": "flow",
+  "title": "平台期不是停滞，是暗中巩固",
+  "caption": "看平台期下方：表面持平，连接仍在生长",
+  "steps": [
+   {
+    "label": "起步跃升",
+    "detail": "掌握新方法，进步明显"
+   },
+   {
+    "label": "平台期①：看似停滞",
+    "detail": "水平线上没有进步，神经元连接仍在巩固"
+   },
+   {
+    "label": "突破",
+    "detail": "巩固完成，一次跃升"
+   },
+   {
+    "label": "平台期②：再次巩固",
+    "detail": "仍然看似无变化，连接继续加深"
+   },
+   {
+    "label": "快速上升",
+    "detail": "前期巩固变现，能力跃迁"
+   }
+  ]
+ },
+ {
+  "type": "flow",
+  "variant": "vertical",
+  "title": "遍历进度存在节点指针里，随时可停",
+  "caption": "盯住 B 上的指针，再看两条向上回程箭头",
+  "density": "rich",
+  "focus": "B（叶子）",
+  "steps": [
+   {
+    "label": "root",
+    "detail": "beginWork 向下进入根"
+   },
+   {
+    "label": "A",
+    "detail": "beginWork 向下到子节点"
+   },
+   {
+    "label": "B（叶子）",
+    "detail": "beginWork 走到叶子，当前指针停在这"
+   },
+   {
+    "label": "↑ 回到 A",
+    "detail": "completeWork 收尾 B，副作用冒泡一层"
+   },
+   {
+    "label": "C",
+    "detail": "beginWork 处理 A 的第二个子"
+   },
+   {
+    "label": "↑ 回到 A 汇总",
+    "detail": "completeWork 把副作用汇总到 A"
+   },
+   {
+    "label": "↑ 回到 root",
+    "detail": "completeWork 冒泡到顶，标记挂上树"
+   }
+  ],
+  "annotations": [
+   {
+    "text": "暂停时只要记住这个节点",
+    "at": "B（叶子）",
+    "icon": "pause"
+   },
+   {
+    "text": "副作用标记在回程逐层冒泡",
+    "at": "↑ 回到 A 汇总",
+    "icon": "arrow"
+   }
+  ],
+  "takeaway": "算法没变，变的只是进度存在哪里。",
+  "style": "rich"
+ },
+ {
+  "type": "flow",
+  "title": "把故事填成四格双方收益表",
+  "caption": "看第三、四步：每格写(我,对方)两个数，才比得出困局。",
+  "variant": "pipeline",
+  "density": "rich",
+  "steps": [
+   {
+    "label": "分开审问",
+    "detail": "两人各选沉默或坦白"
+   },
+   {
+    "label": "列成四格",
+    "detail": "纵轴我的选择，横轴对方的选择"
+   },
+   {
+    "label": "每格两个数",
+    "detail": "（我,对方）对称填入 R(3,3) T(5,0) P(1"
+   },
+   {
+    "label": "比大小",
+    "detail": "T=5 > R=3 > P=1 > S=0"
+   },
+   {
+    "label": "困局成立",
+    "detail": "各自都选坦白，落到 (1,1)"
+   }
+  ],
+  "focus": "每格两个数",
+  "annotations": [
+   {
+    "text": "漏掉对方收益，就看不出双方都有背叛激励",
+    "at": "每格两个数",
+    "icon": "warning"
+   },
+   {
+    "text": "T=5 诱人，但 (1,1) 比 (3,3) 更差",
+    "at": "困局成立",
+    "icon": "scale"
+   }
+  ],
+  "takeaway": "四格各填两方数字，囚徒困境才算说完。",
+  "style": "rich"
+ },
+ {
+  "type": "matrix",
+  "title": "行动力差，多半卡在选择模糊",
+  "caption": "看左下格：选择模糊又不知道下一步，人就滑向享乐。",
+  "xAxis": {
+   "left": "选择模糊",
+   "right": "目标清晰"
+  },
+  "yAxis": {
+   "top": "下一步明确",
+   "bottom": "下一步不明"
+  },
+  "cells": [
+   {
+    "x": "left",
+    "y": "top",
+    "label": "空想内耗",
+    "note": "选项很多，迟迟不动"
+   },
+   {
+    "x": "left",
+    "y": "bottom",
+    "label": "逃向享乐",
+    "note": "不确定→逃避→找轻松事"
+   },
+   {
+    "x": "right",
+    "y": "top",
+    "label": "立刻行动",
+    "note": "目标和步骤都清楚"
+   },
+   {
+    "x": "right",
+    "y": "bottom",
+    "label": "知道做不到",
+    "note": "方向有了，步骤没拆"
+   }
+  ],
+  "marker": {
+   "x": "left",
+   "y": "bottom",
+   "label": "默认落点"
+  }
+ },
+ {
+  "type": "mind-map",
+  "title": "理智脑：最新、最耗能，却会规划",
+  "caption": "看中心两侧：功能都归它，代价是又新又费电。",
+  "root": "理智脑（前额皮层）",
+  "branches": [
+   {
+    "label": "它管什么",
+    "children": [
+     "语言",
+     "艺术与科技",
+     "长远规划",
+     "反思复盘"
+    ]
+   },
+   {
+    "label": "它的代价",
+    "children": [
+     "250万年前才有",
+     "反应慢",
+     "耗能高"
+    ]
+   }
+  ]
+ },
+ {
+  "type": "mind-map",
+  "variant": "radial",
+  "title": "理智脑的两把武器",
+  "caption": "看中心伸出的两条分支，重点落在元认知能力",
+  "root": "理智脑",
+  "branches": [
+   {
+    "label": "认知能力",
+    "children": [
+     "学习",
+     "理解",
+     "记忆",
+     "运算"
+    ]
+   },
+   {
+    "label": "元认知能力",
+    "children": [
+     "审视自己",
+     "控制自己",
+     "情绪管理",
+     "人生选择"
+    ]
+   }
+  ],
+  "focus": "元认知能力",
+  "annotations": [
+   {
+    "text": "它管的是审视、控制和选择",
+    "at": "元认知能力",
+    "icon": "eye"
+   },
+   {
+    "text": "会做题，不等于会管人生",
+    "at": "认知能力",
+    "icon": "book"
+   }
+  ],
+  "takeaway": "认知让你会做，元认知让你做对选择",
+  "density": "rich",
+  "style": "rich"
+ },
+ {
+  "type": "pyramid",
+  "title": "三层楼：越往下越古老",
+  "caption": "理智脑在最上层，情绪脑居中，本能脑在底层。",
+  "levels": [
+   {
+    "label": "理智脑 · 顶楼",
+    "note": "约 250 万年前｜计划、克制冲动"
+   },
+   {
+    "label": "情绪脑 · 二层",
+    "note": "约 2 亿年前｜情绪、记忆"
+   },
+   {
+    "label": "本能脑 · 底层",
+    "note": "约 3.6 亿年前｜求生反应"
+   }
+  ]
+ },
+ {
+  "type": "quantity",
+  "title": "欲望高、能力低、耐心最短",
+  "caption": "看三根柱子的落差，缺口就在耐心这一根。",
+  "bars": [
+   {
+    "at": "欲望",
+    "value": 90,
+    "label": "想要的多"
+   },
+   {
+    "at": "能力",
+    "value": 35,
+    "label": "能做到的"
+   },
+   {
+    "at": "耐心",
+    "value": 12,
+    "label": "撑不久",
+    "emphasis": true
+   }
+  ]
+ },
+ {
+  "type": "quantity",
+  "variant": "line",
+  "title": "排序管个人，总和管整体",
+  "caption": "前四点看降序，末两点看总和谁更高",
+  "density": "rich",
+  "focus": "2R 合作总和",
+  "bars": [
+   {
+    "at": "S 被出卖",
+    "value": 0,
+    "label": "0"
+   },
+   {
+    "at": "P 共同背叛",
+    "value": 1,
+    "label": "1"
+   },
+   {
+    "at": "R 共同合作",
+    "value": 3,
+    "label": "3"
+   },
+   {
+    "at": "T 背叛诱惑",
+    "value": 5,
+    "label": "5"
+   },
+   {
+    "at": "T+S 一叛一卖",
+    "value": 5,
+    "label": "5"
+   },
+   {
+    "at": "2R 合作总和",
+    "value": 6,
+    "label": "6",
+    "emphasis": true
+   }
+  ],
+  "annotations": [
+   {
+    "text": "个人排序 T>R>P>S，背叛最划算",
+    "at": "T 背叛诱惑",
+    "icon": "stairs"
+   },
+   {
+    "text": "总和对比 2R>T+S，合作对整体划算",
+    "at": "2R 合作总和",
+    "icon": "scale"
+   }
+  ],
+  "takeaway": "个人排序与整体排序指向相反，冲突被写进数字。",
+  "style": "rich"
+ },
+ {
+  "type": "scene",
+  "title": "理智脑不掌方向盘，只负责选路线",
+  "caption": "看两只手：谁握着方向盘，谁在设导航。",
+  "setting": "indoor",
+  "actor": {
+   "part": "person",
+   "pose": "reach",
+   "label": "理智脑"
+  },
+  "action": "reach",
+  "partner": {
+   "part": "person",
+   "label": "本能情绪"
+  },
+  "dialogue": [
+   {
+    "who": "partner",
+    "text": "方向盘在我手上"
+   },
+   {
+    "who": "actor",
+    "text": "路线和目的地我来定"
+   }
+  ],
+  "object": {
+   "part": "phone",
+   "label": "导航仪"
+  },
+  "extra": [
+   {
+    "part": "target",
+    "label": "目的地"
+   }
+  ],
+  "panels": [
+   {
+    "caption": "看两只手：谁握着方向盘，谁在设导航。",
+    "actor": {
+     "part": "person",
+     "pose": "reach",
+     "label": "理智脑"
+    },
+    "object": {
+     "part": "phone",
+     "label": "导航仪"
+    },
+    "action": "reach",
+    "extra": [
+     {
+      "part": "target",
+      "label": "目的地"
+     }
+    ],
+    "partner": {
+     "part": "person",
+     "label": "本能情绪"
+    },
+    "dialogue": [
+     {
+      "who": "partner",
+      "text": "方向盘在我手上"
+     },
+     {
+      "who": "actor",
+      "text": "路线和目的地我来定"
+     }
+    ],
+    "setting": "indoor",
+    "parts": []
+   }
+  ]
+ },
+ {
+  "type": "scene",
+  "variant": "split",
+  "title": "觉察亮灯，自控拉手刹",
+  "caption": "看头顶那盏灯，和那只去抓手刹的手",
+  "actor": {
+   "part": "person",
+   "pose": "reach",
+   "label": "刷手机的人"
+  },
+  "action": "reach",
+  "object": {
+   "part": "phone",
+   "label": "手机停在半空"
+  },
+  "extra": [
+   {
+    "part": "bulb",
+    "label": "觉察：灯亮"
+   },
+   {
+    "part": "pause",
+    "label": "自控：手刹"
+   }
+  ],
+  "setting": "indoor",
+  "focus": "自控：手刹",
+  "annotations": [
+   {
+    "text": "先看见自己在刷，才谈得上停",
+    "at": "觉察：灯亮",
+    "icon": "bulb"
+   },
+   {
+    "text": "光看见不够，得有一只手去拉",
+    "at": "自控：手刹",
+    "icon": "pause"
+   }
+  ],
+  "takeaway": "元认知 = 觉察亮灯 + 自控拉手刹",
+  "density": "rich",
+  "panels": [
+   {
+    "caption": "看头顶那盏灯，和那只去抓手刹的手",
+    "actor": {
+     "part": "person",
+     "pose": "reach",
+     "label": "刷手机的人"
+    },
+    "object": {
+     "part": "phone",
+     "label": "手机停在半空"
+    },
+    "action": "reach",
+    "extra": [
+     {
+      "part": "bulb",
+      "label": "觉察：灯亮"
+     },
+     {
+      "part": "pause",
+      "label": "自控：手刹"
+     }
+    ],
+    "setting": "indoor",
+    "parts": []
+   }
+  ],
+  "style": "rich"
+ },
+ {
+  "type": "scene",
+  "variant": "helm-view",
+  "title": "站在船尾掌舵，三层航线同时在眼前",
+  "caption": "看舵盘这一秒，也看三条航线尽头的灯塔",
+  "actor": {
+   "part": "person",
+   "pose": "push",
+   "label": "思维舵手"
+  },
+  "action": "push",
+  "object": {
+   "part": "gear",
+   "label": "舵盘·这一秒"
+  },
+  "extra": [
+   {
+    "part": "map",
+    "label": "三条航线"
+   },
+   {
+    "part": "target",
+    "label": "灯塔·一生目标"
+   }
+  ],
+  "setting": "outdoor",
+  "focus": "舵盘·这一秒",
+  "annotations": [
+   {
+    "text": "先转近处这一秒，才谈主动控制",
+    "at": "舵盘·这一秒",
+    "icon": "key"
+   },
+   {
+    "text": "近、中、远三层都要有浮标",
+    "at": "三条航线",
+    "icon": "layers"
+   }
+  ],
+  "takeaway": "先掌近处舵盘，再对齐远处灯塔。",
+  "density": "rich",
+  "panels": [
+   {
+    "caption": "看舵盘这一秒，也看三条航线尽头的灯塔",
+    "actor": {
+     "part": "person",
+     "pose": "push",
+     "label": "思维舵手"
+    },
+    "object": {
+     "part": "gear",
+     "label": "舵盘·这一秒"
+    },
+    "action": "push",
+    "extra": [
+     {
+      "part": "map",
+      "label": "三条航线"
+     },
+     {
+      "part": "target",
+      "label": "灯塔·一生目标"
+     }
+    ],
+    "setting": "outdoor",
+    "parts": []
+   }
+  ],
+  "style": "rich"
+ },
+ {
+  "type": "sequence",
+  "variant": "vertical",
+  "title": "前面可重来，后面一次成型",
+  "caption": "看 render 的锯齿与 commit 的实心反差",
+  "density": "rich",
+  "focus": "commit 阶段",
+  "actors": [
+   {
+    "id": "update",
+    "label": "setState 更新"
+   },
+   {
+    "id": "scheduler",
+    "label": "Scheduler"
+   },
+   {
+    "id": "render",
+    "label": "render 阶段"
+   },
+   {
+    "id": "commit",
+    "label": "commit 阶段"
+   },
+   {
+    "id": "browser",
+    "label": "浏览器绘制"
+   },
+   {
+    "id": "effect",
+    "label": "passive effect"
+   }
+  ],
+  "messages": [
+   {
+    "from": "update",
+    "to": "scheduler",
+    "label": "带 Lane 的更新挂到根节点"
+   },
+   {
+    "from": "scheduler",
+    "to": "render",
+    "label": "按优先级排期，高优先级插队"
+   },
+   {
+    "from": "render",
+    "to": "render",
+    "label": "beginWork 向下 / completeWork 向上",
+    "dashed": true
+   },
+   {
+    "from": "render",
+    "to": "commit",
+    "label": "workInProgress 算出新状态并打标记"
+   },
+   {
+    "from": "commit",
+    "to": "browser",
+    "label": "三子阶段同步跑完，DOM 已改"
+   },
+   {
+    "from": "browser",
+    "to": "effect",
+    "label": "绘制后按需触发"
+   },
+   {
+    "from": "effect",
+    "to": "update",
+    "label": "再次 setState",
+    "dashed": true
+   }
+  ],
+  "annotations": [
+   {
+    "text": "可中断、可重启，画成锯齿状",
+    "at": "render 阶段",
+    "icon": "refresh"
+   },
+   {
+    "text": "before mutation、mutation、layout 一次跑完",
+    "at": "commit 阶段",
+    "icon": "lock"
+   }
+  ],
+  "takeaway": "记住这条分界：前面可以重来，后面一次成型。",
+  "style": "rich"
+ },
+ {
+  "type": "timeline",
+  "title": "先反应，后思考：半秒的时间差",
+  "caption": "看时间刻度：躲开在前，感到害怕在后。",
+  "events": [
+   {
+    "at": "0 秒",
+    "label": "危险出现"
+   },
+   {
+    "at": "0.05 秒",
+    "label": "身体已躲开"
+   },
+   {
+    "at": "0.5 秒",
+    "label": "心里才发慌"
+   },
+   {
+    "at": "1 秒后",
+    "label": "才想清怎么回事"
+   }
+  ]
+ },
+ {
+  "type": "timeline",
+  "variant": "horizontal",
+  "title": "竞赛把「一报还一报」打成冠军",
+  "caption": "看两轮竞赛如何把一条简单规则推上冠军台。",
+  "focus": "一报还一报夺冠",
+  "events": [
+   {
+    "at": "1980 年前后",
+    "label": "发起策略竞赛"
+   },
+   {
+    "at": "第一轮对战",
+    "label": "一报还一报夺冠"
+   },
+   {
+    "at": "1981 年",
+    "label": "《科学》发表论文"
+   },
+   {
+    "at": "1984 年",
+    "label": "《合作的进化》出版"
+   }
+  ],
+  "annotations": [
+   {
+    "text": "四特征：善良、可激怒、宽容、清晰",
+    "at": "一报还一报夺冠",
+    "icon": "target"
+   },
+   {
+    "text": "结论经同行评议，不是空谈",
+    "at": "《科学》发表论文",
+    "icon": "book"
+   }
+  ],
+  "takeaway": "合作不必靠崇高，一条会还手的简单规则就够。",
+  "density": "rich",
+  "style": "rich"
+ },
+ {
+  "type": "venn",
+  "sets": [
+   {
+    "label": "能坚持",
+    "items": [
+     "习惯",
+     "环境设计"
+    ]
+   },
+   {
+    "label": "想做成",
+    "items": [
+     "目标",
+     "反馈"
+    ]
+   }
+  ],
+  "overlaps": [
+   {
+    "between": [
+     0,
+     1
+    ],
+    "label": "复利"
+   }
+  ]
+ },
+ {
+  "type": "swimlane",
+  "lanes": [
+   {
+    "label": "你",
+    "steps": [
+     {
+      "text": "定目标"
+     },
+     {
+      "text": "每天写 500 字",
+      "note": "习惯"
+     }
+    ]
+   },
+   {
+    "label": "环境",
+    "steps": [
+     {
+      "text": "手机静音"
+     },
+     {
+      "text": "朋友看见进步"
+     }
+    ]
+   },
+   {
+    "label": "结果",
+    "steps": [
+     {
+      "text": "作品集",
+      "note": "3 个月后"
+     }
+    ]
+   }
+  ],
+  "links": [
+   {
+    "from": "0-0",
+    "to": "1-0",
+    "label": "设计"
+   },
+   {
+    "from": "1-1",
+    "to": "2-0",
+    "label": "沉淀"
+   }
+  ]
+ },
+ {
+  "type": "nested",
+  "layers": [
+   {
+    "label": "行为改变"
+   },
+   {
+    "label": "习惯回路"
+   },
+   {
+    "label": "身份认同"
+   }
+  ],
+  "focus": "身份认同"
+ },
+ {
+  "type": "funnel",
+  "levels": [
+   {
+    "label": "浏览 100%"
+   },
+   {
+    "label": "加购 40%",
+    "note": "40"
+   },
+   {
+    "label": "下单 12%",
+    "note": "12"
+   }
+  ]
+ },
+ {
+  "type": "tree",
+  "root": {
+   "label": "总目标",
+   "children": [
+    {
+     "label": "分支一",
+     "children": [
+      "叶子 A",
+      "叶子 B"
+     ]
+    },
+    {
+     "label": "分支二",
+     "children": [
+      "叶子 C"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "type": "state-machine",
+  "states": [
+   {
+    "id": "idle",
+    "label": "空闲"
+   },
+   {
+    "id": "render",
+    "label": "渲染"
+   },
+   {
+    "id": "commit",
+    "label": "提交"
+   }
+  ],
+  "transitions": [
+   {
+    "from": "idle",
+    "to": "render",
+    "label": "触发"
+   },
+   {
+    "from": "render",
+    "to": "commit",
+    "label": "完成"
+   },
+   {
+    "from": "commit",
+    "to": "idle",
+    "label": "复位"
+   }
+  ]
+ }
+]

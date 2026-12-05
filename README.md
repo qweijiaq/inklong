@@ -173,6 +173,7 @@ node scripts/sample-trajectory.js
 node --test            # 65 条单元与接口测试
 node scripts/check.js  # 两篇示例长文、24 张图的遮挡与指向校验
 node scripts/check-figure-sync.js         # 图型在注册表/菜单/规则/白名单间的一致性
+node scripts/quality-bench.js             # 渲染质量基准：30 张样本 ×18 图型对基线，退化即失败（--update 重建基线）
 node scripts/visual-review-ab.js          # 视觉审稿实测（只读，加 --yes 才调模型）
 node scripts/build.js  # 生成两版 HTML
 bash scripts/pdf.sh    # 导出两版 PDF
