@@ -286,3 +286,7 @@ node src/pipeline/run.js --book book.txt --title "第一章" --depth 学习
 - 字体用的是霞鹜文楷，已随产物复制到 `out/`。
 - 输出为网页长文，不再分页；打印样式仅作遗留兜底。
 - 信息图（infographic）依赖 `@antv/infographic`，在服务端渲染成 SVG 后嵌入，浏览器端不需要额外依赖。
+
+## License
+
+[MIT](LICENSE)
