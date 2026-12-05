@@ -144,7 +144,7 @@ node scripts/sample-trajectory.js
 - 链接形如 `https://你的域名/trajectory/<jobId>/index.html`，可以直接贴到其他平台
 - bucket 需要公开读，并绑定一个可用的 CDN 域名；否则链接会 401/404
 - 更新内容后程序会尝试刷新 CDN；如果控制台仍有旧缓存，在七牛后台手动刷新
-- 当前只支持轨迹页；长文页要连同插图资源一起上传，还没接
+- 轨迹页和网页长文都支持发布：长文插图是内联 SVG，只上传 HTML + CSS + 字体（+OG）即可，链接形如 `https://你的域名/webdoc-<jobId>/index.html`
 
 ## 工作台与发布
 
