@@ -56,11 +56,23 @@ export function composeDocument({
   depth = '学习',
   model = '',
   brief = null,
+  claims = [],
 }) {
   const warnings = [];
   const blocks = script.blocks || [];
   const sections = [];
   const argument = understanding.argument || {};
+
+  // 事实核查结果：第 N 节论断被判定「原文未支持 / 可能讲错」，如实标到成品里，不藏。
+  const claimByIndex = new Map();
+  for (const c of claims || []) {
+    const i = Number(c?.index);
+    if (i >= 1 && i <= blocks.length) claimByIndex.set(i, c);
+  }
+  const checkNote = (c) =>
+    c.verdict === 'wrong' || c.verdict === 'problematic'
+      ? `可能讲错：${c.note || '原文可能不支持这一说法'}`
+      : `原文未直接支持：${c.note || '这一说法在原文里找不到依据'}`;
 
   blocks.forEach((block, i) => {
     let fig = safeFigure(figures[i], warnings);
@@ -77,6 +89,7 @@ export function composeDocument({
       id: `s-${i + 1}`,
       number: String(i + 1).padStart(2, '0'),
       kicker: `观点 ${String(i + 1).padStart(2, '0')}`,
+      check: claimByIndex.has(i + 1) ? checkNote(claimByIndex.get(i + 1)) : '',
       title: block.title || block.claim,
       claim: block.claim || '',
       layout: layoutFor(type),
@@ -111,7 +124,12 @@ export function composeDocument({
     sections,
     closing,
     sources: brief?.sources || [],
-    uncertain: brief?.uncertain || [],
+    uncertain: [
+      ...(brief?.uncertain || []),
+      ...(claims || [])
+        .filter((c) => c && c.index)
+        .map((c) => `第 ${c.index} 节 —— ${checkNote(c)}`),
+    ],
     warnings,
     meta: {
       sections: sections.length,

@@ -40,9 +40,10 @@ function renderSection(section) {
   const fig = figureBlock(section.figure, section.claim || section.title, section.id);
   return `<section class="doc-section layout-${layout}" id="${esc(section.id)}" data-section>
     <header class="doc-section-head">
-      <div class="doc-kicker">${esc(section.kicker || '')}</div>
+      <div class="doc-kicker">${esc(section.kicker || '')}${section.check ? '<span class="doc-check-flag" title="' + esc(section.check) + '">待核实</span>' : ''}</div>
       <h2>${esc(section.title || '')}</h2>
       ${section.claim ? `<p class="doc-claim">${esc(section.claim)}</p>` : ''}
+      ${section.check ? `<p class="doc-section-check">${esc(section.check)}</p>` : ''}
     </header>
     <div class="doc-grid">
       ${fig ? `<div class="doc-figure-col">${fig}</div>` : ''}

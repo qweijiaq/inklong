@@ -43,7 +43,7 @@ const bookStore = new Map();
 const runningBooks = new Set();
 const runningJobs = new Set();
 const MAX_CHAPTER_CHARS = 60000;
-const DOC_VERSION = 6; // v6: concept-map 长链蛇形换行，旧作品启动时重排
+const DOC_VERSION = 7; // v7: 事实核查结果落成品（节内待核实标记 + 文末区块）
 // 改动 src/pipeline/prompts.js 时手动 +1，避免旧缓存把新提示词顶掉。
 const PROMPT_VERSION = 'p6';
 const MAX_SECTIONS = 20;
@@ -1075,6 +1075,14 @@ async function runJob(job, signal) {
       push(`提示：这一篇 0 张场景图，有 ${sceneCandidates.length} 个观点可能适合场景，可点「重配本篇图」再试`);
     }
 
+    // 事实核查在排版前做，结果直接落到成品（文末待核实区 + 节内标记），读者能看见。
+    try {
+      job.claims = await verifyClaims(model, reviewSource, job.script);
+      if (job.claims.length) push(`事实核查：${job.claims.length} 条论断需要留意，已标在正文`);
+    } catch {
+      job.claims = [];
+    }
+
     push('排版');
     job.stage = '排版';
     const doc = composeDocument({
@@ -1085,6 +1093,7 @@ async function runJob(job, signal) {
       depth: '学习',
       model: cfg.model,
       brief: job.brief,
+      claims: job.claims,
     });
 
     const warnings = [...new Set([...doc.warnings, ...figureVarietyWarnings(job.figures)])];
@@ -1125,12 +1134,6 @@ async function runJob(job, signal) {
     try {
       const review = await reviewBook(model, reviewSource, job.script);
       job.review = review;
-      try {
-        job.claims = await verifyClaims(model, reviewSource, job.script);
-        if (job.claims.length) push(`事实核查：${job.claims.length} 条论断需要留意`);
-      } catch {
-        job.claims = [];
-      }
       if (review.ok) {
         push('自检：通过');
       } else {
