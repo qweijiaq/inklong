@@ -1642,6 +1642,8 @@ function showResult(job, title) {
       <button data-regen="figures">重新配图</button>
       <button data-regen="all" class="ghost">重新生成</button>
       <button data-export="${job.id}">导出网页包</button>
+      <button data-publish-qiniu="${job.id}">发布到七牛</button>
+      ${safeHref(job.qiniuUrl) ? `<a class="text-btn" href="${escText(safeHref(job.qiniuUrl))}" target="_blank" rel="noopener">七牛链接</a>` : ''}
     </div>
     ${job.review && (!job.review.ok || job.review.missing?.length || job.review.wrong?.length) ? `<div class="review">
         <b>自检</b>

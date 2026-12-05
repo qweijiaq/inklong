@@ -89,6 +89,65 @@ export async function testQiniu(raw) {
   throw new Error(`查询 bucket 失败：${lookupError.message}`);
 }
 
+export async function publishWebdoc({ job, cfg, outDir }) {
+  const q = normalizeQiniu(cfg);
+  if (!qiniuReady(q)) throw new Error('七牛配置不完整：需要 AccessKey、SecretKey、bucket 和公开域名');
+  const htmlName = `generated-${job.id}-study.html`;
+  const htmlPath = path.join(outDir, htmlName);
+  try {
+    await stat(htmlPath);
+  } catch {
+    throw new Error('还没有生成好的长文页面');
+  }
+
+  const mac = new qiniu.auth.digest.Mac(q.accessKey, q.secretKey);
+  const zone = await zoneFor(q.accessKey, q.bucket);
+  const base = publicBase(q.domain);
+  const dir = `${q.prefix}/webdoc-${job.id}`;
+  const indexUrl = `${base}/${dir}/index.html`;
+
+  // 插图是内联 SVG，只需外链 webdoc.css 与字体；OG 若存在则改写为站内地址。
+  let html = await readFile(htmlPath, 'utf8');
+  const ogPath = job.ogImage ? path.join(outDir, path.basename(job.ogImage)) : '';
+  let hasOg = false;
+  try {
+    if (ogPath) { await stat(ogPath); hasOg = true; }
+  } catch {
+    hasOg = false;
+  }
+  if (hasOg) {
+    const ogUrl = `${base}/${dir}/og.png`;
+    html = html.replace(/<meta property="og:image" content="[^"]*">/, `<meta property="og:image" content="${ogUrl}">`);
+  } else {
+    html = html.replace(/<meta property="og:image"[^>]*>\s*/g, '').replace(/<meta property="og:image:width"[^>]*>\s*/g, '').replace(/<meta property="og:image:height"[^>]*>\s*/g, '');
+  }
+
+  const tempHtml = path.join(os.tmpdir(), `qiniu-webdoc-${job.id}-${Date.now()}.html`);
+  await writeFile(tempHtml, html, 'utf8');
+  try {
+    const uploaded = [];
+    await putFile({ mac, zone, bucket: q.bucket, key: `${dir}/index.html`, filePath: tempHtml, mimeType: 'text/html; charset=utf-8' });
+    uploaded.push(`${dir}/index.html`);
+    await putFile({ mac, zone, bucket: q.bucket, key: `${dir}/webdoc.css`, filePath: path.join(outDir, 'webdoc.css'), mimeType: 'text/css; charset=utf-8' });
+    uploaded.push(`${dir}/webdoc.css`);
+    await putFile({ mac, zone, bucket: q.bucket, key: `${dir}/LXGWWenKai-subset.woff2`, filePath: path.join(outDir, 'LXGWWenKai-subset.woff2'), mimeType: 'font/woff2' });
+    uploaded.push(`${dir}/LXGWWenKai-subset.woff2`);
+    if (hasOg) {
+      await putFile({ mac, zone, bucket: q.bucket, key: `${dir}/og.png`, filePath: ogPath, mimeType: 'image/png' });
+      uploaded.push(`${dir}/og.png`);
+    }
+    let purged = false;
+    try {
+      const cdn = new qiniu.cdn.CdnManager(mac);
+      const urls = [indexUrl, `${base}/${dir}/webdoc.css`, `${base}/${dir}/LXGWWenKai-subset.woff2`, ...(hasOg ? [`${base}/${dir}/og.png`] : [])];
+      purged = await new Promise((resolve) => cdn.refreshUrls(urls, (err) => resolve(!err)));
+    } catch {}
+    return { url: indexUrl, keys: uploaded, bucket: q.bucket, prefix: q.prefix, purged };
+  } finally {
+    await rm(tempHtml, { force: true }).catch(() => {});
+  }
+}
+
 export async function publishTrajectory({ job, cfg, outDir }) {
   const q = normalizeQiniu(cfg);
   if (!qiniuReady(q)) throw new Error('七牛配置不完整：需要 AccessKey、SecretKey、bucket 和公开域名');

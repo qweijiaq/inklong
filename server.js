@@ -22,7 +22,7 @@ import { renderWebDoc } from './src/webdoc.js';
 import { renderTrajectory } from './src/trajectory.js';
 import { checkTrajectory } from './src/trajectory-check.js';
 import { renderTrajectoryOg } from './src/og.js';
-import { testQiniu, publishTrajectory, normalizeQiniu, qiniuReady } from './src/qiniu.js';
+import { testQiniu, publishTrajectory, publishWebdoc, normalizeQiniu, qiniuReady } from './src/qiniu.js';
 import { hydrateInfographic } from './src/figures/infographic.js';
 import { sanitizeFigure, sanitizeJobVisuals } from './src/sanitize.js';
 import { send, readJSON, safeJoin, serveFile, blockedRequest, sendZipBuffer, sendZip, sendStaticZip } from './src/server/http.js';
@@ -1110,6 +1110,7 @@ async function runJob(job, signal) {
       if (png) {
         await writeFile(path.join(outDir, `og-${job.id}.png`), png);
         ogImage = `/out/og-${job.id}.png`;
+        job.ogImage = ogImage;
       }
     } catch {
       /* 没 Chrome 或字体缺失时跳过 */
@@ -1295,12 +1296,17 @@ const server = http.createServer(async (req, res) => {
     const qiniuPublishMatch = url.pathname.match(/^\/api\/job\/([a-z0-9]+)\/publish\/qiniu$/);
     if (qiniuPublishMatch && req.method === 'POST') {
       const job = jobs.get(qiniuPublishMatch[1]);
-      if (!job || job.output !== 'trajectory') return send(res, 404, { error: '没有这条轨迹' });
+      if (!job) return send(res, 404, { error: '没有这个任务' });
+      const isTrajectory = job.output === 'trajectory';
+      if (isTrajectory && !job.trajectory) return send(res, 404, { error: '没有这条轨迹' });
+      if (!isTrajectory && job.status !== 'done') return send(res, 404, { error: '这篇长文还没生成好' });
       const cfg = await loadConfig();
       if (!qiniuReady(normalizeQiniu(cfg.qiniu || {}))) return send(res, 400, { error: '先在设置里填好七牛 AccessKey、SecretKey、bucket 和公开域名' });
       try {
-        const result = await publishTrajectory({ job, cfg, outDir });
-        job.qiniu = { url: result.url, keys: result.keys, publishedAt: new Date().toISOString() };
+        const result = isTrajectory
+          ? await publishTrajectory({ job, cfg, outDir })
+          : await publishWebdoc({ job, cfg, outDir });
+        job.qiniu = { url: result.url, keys: result.keys, publishedAt: new Date().toISOString(), kind: isTrajectory ? 'trajectory' : 'webdoc' };
         await saveJob(job);
         return send(res, 200, result);
       } catch (err) {
