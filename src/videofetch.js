@@ -61,6 +61,7 @@ function vttToText(vtt) {
   for (const line of lines) {
     const t = line.trim();
     if (!t || t === 'WEBVTT' || /^\d+$/.test(t) || /-->/.test(t) || /^NOTE\b/.test(t)) continue;
+    if (/^(Kind|Language|NOTE)\s*:/i.test(t)) continue; // YouTube 自动字幕的元数据头
     const clean = t.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
     if (!clean || seen.has(clean)) continue; // VTT 常滚动重复上一行
     seen.add(clean);

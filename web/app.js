@@ -14,7 +14,12 @@ const state = {
 const ui = {};
 
 async function api(path, options) {
-  const res = await fetch(path, options);
+  let res;
+  try {
+    res = await fetch(path, options);
+  } catch {
+    throw new Error('连接本地服务失败：请确认工作台服务在运行（没有断开或重启），再重试。');
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `请求失败 ${res.status}`);
   return data;
