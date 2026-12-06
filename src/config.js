@@ -21,7 +21,7 @@ const DEFAULTS = {
   figureStyle: 'standard',
   visualReview: 'off', // off=不审 / auto=配了视觉模型才审 / on=强制用当前或视觉模型审
   visionModel: '',
-  imageGen: { baseUrl: '', apiKey: '', model: '', size: '1536x1024' }, // 场景图生图（可选，空则场景仍用 SVG）
+  imageGen: { baseUrl: '', apiKey: '', model: '', size: '1536x1024', negativePrompt: '' }, // 场景图生图（可选，空则场景仍用 SVG）
   qiniu: { accessKey: '', secretKey: '', bucket: '', domain: '', prefix: 'trajectory' },
 };
 
@@ -80,6 +80,7 @@ export function publicConfig(cfg) {
         baseUrl: g.baseUrl || '',
         model: g.model || '',
         size: g.size || '1536x1024',
+        negativePrompt: g.negativePrompt || '',
         hasKey: Boolean(g.apiKey),
         ready: Boolean(g.apiKey && (g.model || g.baseUrl)),
       };

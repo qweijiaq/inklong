@@ -225,17 +225,20 @@
         <h2>场景图生图（可选）</h2>
         <p class="hint">填了之后，场景图改由图像生成模型出图（模型先发明一个怪诞隐喻再画），换来更大胆的画面；不填或生成失败时自动回退手绘 SVG，不会丢图。需 OpenAI 兼容的 /images/generations 端点。</p>
         <label for="imagegen-baseurl">生图接口地址（留空则沿用主模型地址）</label>
-        <input id="imagegen-baseurl" class="ui-input" placeholder="例如 https://api.openai.com/v1" autocomplete="off" />
+        <input id="imagegen-baseurl" class="ui-input" placeholder="千问：https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" autocomplete="off" />
         <label for="imagegen-model">生图模型</label>
-        <input id="imagegen-model" class="ui-input" placeholder="例如 gpt-image-1 / flux-1.1-pro / gemini-2.5-flash-image" autocomplete="off" />
+        <input id="imagegen-model" class="ui-input" placeholder="千问：qwen-image-3.0；OpenAI：gpt-image-1" autocomplete="off" />
         <label for="imagegen-key">生图 API Key</label>
         <input id="imagegen-key" class="ui-input" type="password" placeholder="留空则用主模型 key" autocomplete="off" />
         <label for="imagegen-size">画面尺寸</label>
         <select id="imagegen-size" class="ui-input">
           <option value="1536x1024">横版 3:2（默认，正文插图）</option>
+          <option value="auto">auto：模型按提示词自选构图（千问支持）</option>
           <option value="1024x1024">方形 1:1</option>
           <option value="1024x1536">竖版 2:3</option>
         </select>
+        <label for="imagegen-negative">反向提示词（可选，千问 3.0 支持）</label>
+        <input id="imagegen-negative" class="ui-input" placeholder="例如：realistic photo, 3d render, gradient, shadow" autocomplete="off" />
         <p class="hint" id="imagegen-state"></p>
       </div>
 

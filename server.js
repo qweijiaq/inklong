@@ -870,7 +870,13 @@ async function runJob(job, signal) {
     const model = createJobModel(job, cfg, signal);
     const reviewer = await createVisualReviewer(job, cfg, signal);
     const imgCfg = saved.imageGen?.apiKey
-      ? { baseUrl: saved.imageGen.baseUrl || cfg.baseUrl, apiKey: saved.imageGen.apiKey, model: saved.imageGen.model, size: saved.imageGen.size }
+      ? {
+          baseUrl: saved.imageGen.baseUrl || cfg.baseUrl,
+          apiKey: saved.imageGen.apiKey,
+          model: saved.imageGen.model,
+          size: saved.imageGen.size,
+          negativePrompt: saved.imageGen.negativePrompt || '',
+        }
       : null;
     if (imgCfg) push(`场景图走生图：${imgCfg.model || '默认模型'}`);
     push(`使用 ${cfg.model}`);
@@ -966,7 +972,12 @@ async function runJob(job, signal) {
             if (r.figure && r.figure.type === 'scene' && imgCfg) {
               try {
                 const meta = await planSceneMetaphor(model, block, { avoid: [...usedMetaphors] });
-                const { dataUri } = await generateImage(imgCfg, meta.prompt);
+                const { dataUri } = await generateImage(imgCfg, meta.prompt, {
+                  extra: {
+                    ...(imgCfg.negativePrompt ? { negative_prompt: imgCfg.negativePrompt } : {}),
+                    prompt_extend: true,
+                  },
+                });
                 r.figure = { ...r.figure, image: dataUri, metaphor: meta.metaphor || '', caption: r.figure.caption || meta.subject || '' };
                 if (meta.metaphor) usedMetaphors.add(meta.metaphor);
                 push(`图 ${i + 1} 场景生图完成：${meta.metaphor || meta.subject || ''}`);

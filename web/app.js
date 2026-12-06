@@ -846,6 +846,7 @@ async function loadState() {
   $('#imagegen-baseurl').value = ig.baseUrl || '';
   $('#imagegen-model').value = ig.model || '';
   $('#imagegen-size').value = ig.size || '1536x1024';
+  $('#imagegen-negative').value = ig.negativePrompt || '';
   $('#imagegen-key').placeholder = ig.hasKey ? '已保存，留空不修改' : '留空则用主模型 key';
   $('#imagegen-state').textContent = ig.ready
     ? `已启用：${ig.model || '默认生图模型'}，场景图会走生图。`
@@ -930,6 +931,7 @@ async function saveConfig() {
         baseUrl: $('#imagegen-baseurl')?.value.trim() || '',
         model: $('#imagegen-model')?.value.trim() || '',
         size: $('#imagegen-size')?.value || '1536x1024',
+        negativePrompt: $('#imagegen-negative')?.value.trim() || '',
       };
       const key = $('#imagegen-key')?.value.trim();
       if (key) patch.apiKey = key;

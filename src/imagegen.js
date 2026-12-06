@@ -12,13 +12,13 @@ function trimBase(url) {
  * @param {string} prompt 画面描述（中文即可）
  * @returns {Promise<{ dataUri: string, mime: string }>}
  */
-export async function generateImage(cfg, prompt, { timeoutMs = 120000 } = {}) {
+export async function generateImage(cfg, prompt, { timeoutMs = 180000, extra = {} } = {}) {
   if (!cfg || !cfg.baseUrl) throw new Error('没有配置生图地址');
   if (!cfg.apiKey) throw new Error('没有配置生图 API key');
   const model = cfg.model || 'gpt-image-1';
-  const size = cfg.size || '1536x1024'; // 16:9 偏 3:2，小红书/正文都可用
+  const size = cfg.size || '1536x1024'; // 16:9 偏 3:2，小红书/正文都可用；也可填 auto 让模型按提示词定构图
 
-  const res = await fetch(`${trimBase(cfg.baseUrl)}/images/generations`, {
+  const request = (responseFormat) => fetch(`${trimBase(cfg.baseUrl)}/images/generations`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -30,10 +30,18 @@ export async function generateImage(cfg, prompt, { timeoutMs = 120000 } = {}) {
       prompt,
       n: 1,
       size,
-      response_format: 'b64_json',
+      response_format: responseFormat,
+      ...extra, // negative_prompt / prompt_extend / seed 等扩展字段（服务商忽略未知字段也无妨）
     }),
     signal: AbortSignal.timeout(timeoutMs),
   });
+
+  let res = await request('b64_json');
+  // 部分服务商不支持 b64_json：退回默认 url 模式再试一次。
+  if (!res.ok && (res.status === 400 || res.status === 422)) {
+    await res.text().catch(() => '');
+    res = await request('url');
+  }
   const text = await res.text();
   if (!res.ok) throw new Error(`生图失败 ${res.status}：${text.slice(0, 300)}`);
   let data;
