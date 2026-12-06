@@ -47,7 +47,8 @@ export function composeScene(imageDataUri, annotations = [], size = {}) {
     used.set(a.anchor, n + 1);
     const x = fx * W;
     const y = fy * H + n * 34; // 同锚点多条时往下错行
-    const color = [tokens.danger, tokens.accent, tokens.success][boxes.length % 3];
+    // 批注用深色系（深墨/红/靛蓝），在浅纸面上对比强、不飘。
+    const color = [tokens.ink, tokens.danger, tokens.accent][boxes.length % 3];
     const chip = chipLabel(x, y, a.text, { fontSize: 26, anchor: align, fill: color, bg: tokens.paper });
     parts.push(chip.svg);
     boxes.push(chip.box);
