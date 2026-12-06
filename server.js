@@ -10,6 +10,7 @@ import { loadConfig, saveConfig, resolveModelConfig, publicConfig, dataDir, conf
 import { createModel, ping } from './src/llm.js';
 import { comprehend, writeScript, planFigure, critiqueFigure, reviewBook, verifyClaims, buildGlossary, mergeGlossary, researchTopic, planTopicOutline, planTrajectory, verifyTrajectory, reviewFigureVisual, planSceneMetaphor } from './src/pipeline/stages.js';
 import { generateImage } from './src/imagegen.js';
+import { composeScene } from './src/scene-compose.js';
 import { buildMarkdownBundle } from './src/markdown.js';
 import { buildFolioLayoutBundle } from './src/folio-layout.js';
 import { rasterizeSvg } from './src/raster.js';
@@ -628,6 +629,13 @@ function pushJobLog(job, msg, limit = 400) {
  * off=关闭；auto=配了 visionModel 才启用；on=没配 visionModel 就用当前模型赌一把，
  * 调用失败（模型不支持图片等）自动停用，不阻塞画图主流程。
  */
+/** 生图尺寸字符串（如 1536x1024 / auto）→ 合成画布像素尺寸。auto 时按 3:2 估。 */
+function parseImageSize(size) {
+  const m = String(size || '').match(/(\d+)\s*[x*]\s*(\d+)/i);
+  if (m) return { width: Number(m[1]), height: Number(m[2]) };
+  return { width: 1536, height: 1024 };
+}
+
 async function createVisualReviewer(job, cfg, signal) {
   const saved = await loadConfig();
   const mode = ['off', 'auto', 'on'].includes(saved.visualReview) ? saved.visualReview : 'off';
@@ -979,11 +987,22 @@ async function runJob(job, signal) {
                     prompt_extend: true,
                   },
                 });
-                r.figure = { ...r.figure, image: dataUri, metaphor: meta.metaphor || '', caption: r.figure.caption || meta.subject || '' };
+                // 生图只出画面，中文批注由 SVG 后期叠加，避免错字/错位。
+                const size = parseImageSize(imgCfg.size);
+                const composed = composeScene(dataUri, meta.annotations || [], size);
+                r.figure = {
+                  ...r.figure,
+                  image: dataUri,
+                  composedSvg: composed.svg,
+                  annotations: meta.annotations || [],
+                  metaphor: meta.metaphor || '',
+                  caption: r.figure.caption || meta.subject || '',
+                };
                 if (meta.metaphor) usedMetaphors.add(meta.metaphor);
-                push(`图 ${i + 1} 场景生图完成：${meta.metaphor || meta.subject || ''}`);
+                push(`图 ${i + 1} 场景生图完成：${meta.metaphor || meta.subject || ''}（${(meta.annotations || []).length} 条批注由程序叠加）`);
               } catch (err) {
                 delete r.figure.image;
+                delete r.figure.composedSvg;
                 push(`图 ${i + 1} 场景生图失败，回退手绘 SVG：${err.message}`);
               }
             }

@@ -772,11 +772,14 @@ const SCENE_METAPHOR_SYSTEM = `你是给中文长文配「场景插图」的插�
 2. 把系统/关系换成一个低科技物件：坏机器、纸箱、抽屉、水管、邮筒、怪表盘、秤、井、梯子、闸门、转盘、黑盒、打孔器、晾衣绳、漏斗。
 3. 让一个角色（小人）承担核心动作：不是站旁边，而是卡在机器里、拉错线、守门、称重、扶梯子、把东西塞进怪装置。
 反重复：优先使用本章还没用过的隐喻；不要复刻常见构图（传送带断点、牵线路径、漏斗分拣、盖章工具箱）。
-画面硬规则（写进 prompt 时务必遵守）：
-- 一条主张一个核心动作，只有一个主角，主体占画面约 40%～60%，留白足够，不要堆满物件（最多 2 个主要物件）。
-- 中文批注最多 3 个、每个 ≤4 字，且必须**紧贴它描述的物件**（用短引线或直接叠在物件旁），不要飘在空白处、不要离对应物很远。
-- 所有元素用框、线、简单物件表达；不要画真实照片质感、不要 3D、不要渐变阴影、不要标题文字。
-只输出 JSON：{"metaphor":"一句话说明这张图表达的怪诞隐喻（≤30字）","subject":"角色在做什么（≤20字）","objects":["物件1","物件2"],"prompt":"给生图模型的英文画面描述：16:9 横版、纯白背景、黑色手绘线稿、大量留白、少量红橙蓝中文批注且紧贴对应物件、单一主角单一核心动作、无标题文字、无 PPT 感、无阴影渐变"}`;
+画面硬规则：
+- 一条主张一个核心动作，只有一个主角，主体占画面约 40%～60%，留白足够，最多 2 个主要物件。
+- **画面里绝对不能出现任何文字、字母、数字、签名、水印**——中文批注由程序后期叠加，生图 prompt 里必须明确 "no text, no letters, no numbers, no labels, no words"。
+- 所有元素用框、线、简单物件表达；不要照片质感、不要 3D、不要渐变阴影。
+批注规划：为画面配 2～3 条中文短批注（每条 ≤4 字），每条给出它应落在画面的哪个九宫格位置，便于后期精确叠字。anchor 取值：left-top / center-top / right-top / left-mid / center-mid / right-mid / left-bottom / center-bottom / right-bottom。
+只输出 JSON：{"metaphor":"一句话说明这张图表达的怪诞隐喻（≤30字）","subject":"角色在做什么（≤20字）","objects":["物件1","物件2"],"annotations":[{"text":"≤4字","anchor":"left-top"}],"prompt":"给生图模型的英文画面描述：16:9 横版、纯白背景、黑色手绘线稿、大量留白、单一主角单一核心动作、绝对不要任何文字/字母/数字/标签、无阴影渐变、无 PPT 感"}`;
+
+const ANCHORS = new Set(['left-top', 'center-top', 'right-top', 'left-mid', 'center-mid', 'right-mid', 'left-bottom', 'center-bottom', 'right-bottom']);
 
 export async function planSceneMetaphor(model, block, { avoid = [] } = {}) {
   const raw = await model.complete({
@@ -789,10 +792,17 @@ export async function planSceneMetaphor(model, block, { avoid = [] } = {}) {
   const data = parseJSON(raw);
   const prompt = text(data?.prompt, 700);
   if (!prompt) throw new Error('场景隐喻没有产出画面描述');
+  const annotations = list(data?.annotations, 3)
+    .map((a) => ({
+      text: text(a?.text, 8),
+      anchor: ANCHORS.has(a?.anchor) ? a.anchor : 'center-bottom',
+    }))
+    .filter((a) => a.text);
   return {
     metaphor: text(data?.metaphor, 60),
     subject: text(data?.subject, 40),
     objects: list(data?.objects, 3).map((x) => text(x, 24)).filter(Boolean),
+    annotations,
     prompt,
   };
 }

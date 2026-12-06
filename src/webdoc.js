@@ -11,7 +11,10 @@ function figureBlock(fig, fallbackName = '', sectionId = '') {
     ? `<figcaption><span>图 ${esc(fig.no || '')}</span>${esc(fig.caption)}</figcaption>`
     : '';
   const label = fig.title || fig.caption || fallbackName || '插图';
-  // 场景图走生图：fig.image 是 base64 data URI，直接内联为 <img>，不再过 SVG 渲染。
+  // 场景图走生图：优先用「生图 + SVG 批注叠加」的合成图，文字由程序控制不出错。
+  if (typeof fig.composedSvg === 'string' && /^<svg/.test(fig.composedSvg.trim())) {
+    return `<figure class="doc-figure" aria-label="${esc(label)}">${title}<div class="doc-figure-frame">${fig.composedSvg}</div>${caption}</figure>`;
+  }
   if (typeof fig.image === 'string' && /^data:image\//.test(fig.image)) {
     return `<figure class="doc-figure doc-figure-photo" aria-label="${esc(label)}">${title}<div class="doc-figure-frame"><img src="${fig.image}" alt="${esc(label)}" loading="lazy" /></div>${caption}</figure>`;
   }
