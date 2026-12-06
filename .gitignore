@@ -9,3 +9,4 @@ out/p*.png
 .alma-snapshots
 out/
 *.pdf
+.preview/
