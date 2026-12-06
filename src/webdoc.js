@@ -4,7 +4,7 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-function figureBlock(fig, fallbackName = '', sectionId = '') {
+export function figureBlock(fig, fallbackName = '', sectionId = '') {
   if (!fig) return '';
   const title = fig.title ? `<div class="doc-figure-title">${esc(fig.title)}</div>` : '';
   const caption = fig.caption

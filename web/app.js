@@ -702,27 +702,36 @@ const MODE_COPY = {
     action: '',
     note: '同一段文本重复生成会用缓存，不再消耗 token；中途失败可以从断点继续。',
   },
+  av: {
+    kicker: '音视频',
+    title: '把一段音视频变成精读报告',
+    action: '',
+    note: '先取材转写成文字稿（链接会自动抓字幕或音频转写），确认后再生成为精读报告。需要七牛与百炼转写配置。',
+  },
 };
 
 function setMode(mode, { scroll = false } = {}) {
   const copy = MODE_COPY[mode] || MODE_COPY.trajectory;
   state.mode = mode;
-  state.source = mode === 'text' ? 'text' : 'topic';
+  state.source = mode === 'text' ? 'text' : mode === 'av' ? 'av' : 'topic';
   $$('.mode-card').forEach((card) => card.classList.toggle('active', card.dataset.mode === mode));
   $('#src-builtin').hidden = true;
-  $('#src-topic').hidden = mode === 'text';
+  $('#src-topic').hidden = mode !== 'topic' && mode !== 'trajectory' && mode !== 'longform';
   $('#src-text').hidden = mode !== 'text';
-  $('#start-topic').hidden = mode === 'text';
+  $('#src-av').hidden = mode !== 'av';
+  $('#start-topic').hidden = mode === 'text' || mode === 'av';
   $('#generate').hidden = mode !== 'text';
   $('#composer-kicker').textContent = copy.kicker;
   $('#composer-title').textContent = copy.title;
   $('#composer-note').textContent = copy.note;
-  if (mode !== 'text') {
+  if (mode !== 'text' && mode !== 'av') {
     $('#start-topic').textContent = copy.action;
     $('#topic-sections').value = mode === 'longform' ? '8' : '12';
     $('#field-theme').hidden = mode !== 'trajectory';
     $('#field-sections').hidden = mode !== 'longform';
   }
+  // 音视频模式的「插画风格」仍然可用
+  $('.composer-settings').hidden = false;
   updateGenerateState();
   if (scroll) $('#composer').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -2234,6 +2243,103 @@ $('#generate').addEventListener('click', async () => {
     btn.textContent = '开始生成';
   }
 });
+
+// 音视频取材/转写/生成报告
+let avState = { file: null, sourceMeta: null };
+$('#av-file-btn').addEventListener('click', () => $('#av-file').click());
+$('#av-file').addEventListener('change', (e) => {
+  const f = e.target.files?.[0];
+  avState.file = f || null;
+  $('#av-file-name').textContent = f ? `${f.name}（${Math.round(f.size / 1024 / 1024)}MB）` : '或选择一个本地音视频文件';
+  if (f) $('#av-url').value = ''; // 文件优先，清链接避免歧义
+});
+$('#av-transcribe').addEventListener('click', async () => {
+  const btn = $('#av-transcribe');
+  const msg = $('#av-msg');
+  const url = $('#av-url').value.trim();
+  if (!avState.file && !url) {
+    uiToast('先上传音视频，或粘贴视频链接。', 'error');
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = '取材中…';
+  msg.textContent = '开始取材…';
+  try {
+    let res;
+    if (avState.file) {
+      msg.textContent = '上传中…';
+      res = await apiBlob('/api/av', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/octet-stream',
+          'x-file-name': encodeURIComponent(avState.file.name),
+        },
+        body: avState.file,
+      }).then((r) => r.json());
+    } else {
+      res = await api('/api/av', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url, title: $('#av-title').value.trim() }),
+      });
+    }
+    if (res.error) throw new Error(res.error);
+    $('#av-transcript').value = res.transcript || '';
+    if (res.title && !$('#av-title').value.trim()) $('#av-title').value = res.title;
+    avState.sourceMeta = { platformName: res.platform || '', url: url || '' };
+    msg.textContent = `转写完成：${(res.transcript || '').length} 字${res.sourceKind === 'subtitle' ? '（来自字幕）' : '（语音转写）'}。可修改后生成报告。`;
+    renderAVLog(res.log);
+  } catch (err) {
+    msg.textContent = `失败：${err.message}`;
+    uiToast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '重新取材转写';
+  }
+});
+$('#av-generate').addEventListener('click', async () => {
+  const btn = $('#av-generate');
+  const text = $('#av-transcript').value.trim();
+  if (text.length < 50) {
+    uiToast('转写稿太短，至少 50 字。', 'error');
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = '生成中…';
+  $('#av-gen-msg').textContent = '准备中…';
+  try {
+    await saveConfig().catch(() => {});
+    const title = $('#av-title').value.trim() || '阅读报告';
+    const res = await api('/api/generate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        source: 'av',
+        title,
+        text,
+        style: $('#figure-style')?.value || 'standard',
+        output: 'report',
+        reportMode: $('#av-mode').value === 'brief' ? 'brief' : 'standard',
+        sourceMeta: avState.sourceMeta,
+      }),
+    });
+    if (res.truncated) showLog(['转写稿超过 6 万字，只使用前 6 万字。']);
+    showRunning({ id: res.jobId, title, stage: '准备' }, 'job', title);
+    await pollJob(res.jobId, title);
+    $('#av-gen-msg').textContent = '已提交，进度见下方。';
+  } catch (err) {
+    $('#av-gen-msg').textContent = `失败：${err.message}`;
+    uiToast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '用这份转写稿生成报告';
+  }
+});
+function renderAVLog(log) {
+  if (!Array.isArray(log) || !log.length) return;
+  const el = $('#av-msg');
+  el.textContent = log.join(' · ');
+}
 
 $('#start-topic').addEventListener('click', async () => {
   const topic = $('#topic').value.trim();

@@ -21,6 +21,8 @@ import { pdfToText, epubToText, splitChapters } from './src/ingest.js';
 import JSZip from 'jszip';
 import { composeDocument } from './src/pipeline/document.js';
 import { renderWebDoc } from './src/webdoc.js';
+import { renderReport } from './src/report.js';
+import { avToTranscript } from './src/av.js';
 import { renderTrajectory } from './src/trajectory.js';
 import { checkTrajectory } from './src/trajectory-check.js';
 import { renderTrajectoryOg } from './src/og.js';
@@ -202,6 +204,7 @@ async function ensureAssets() {
   await copyFile(path.join(root, 'src', 'webdoc.css'), path.join(outDir, 'webdoc.css')).catch(() => {});
   await copyFile(path.join(root, 'src', 'trajectory.css'), path.join(outDir, 'trajectory.css')).catch(() => {});
   await copyFile(path.join(root, 'src', 'print.css'), path.join(outDir, 'print.css')).catch(() => {});
+  await copyFile(path.join(root, 'src', 'report.css'), path.join(outDir, 'report.css')).catch(() => {});
   await copyFile(path.join(root, 'src', 'fonts', 'LXGWWenKai-subset.woff2'), path.join(outDir, 'LXGWWenKai-subset.woff2')).catch(() => {});
 }
 
@@ -1153,7 +1156,8 @@ async function runJob(job, signal) {
     const warnings = [...new Set([...doc.warnings, ...figureVarietyWarnings(job.figures)])];
     for (const w of warnings) push(`提示：${w}`);
 
-    const url = `/out/generated-${job.id}-study.html`;
+    const isReport = job.output === 'report';
+    const url = isReport ? `/out/report-${job.id}.html` : `/out/generated-${job.id}-study.html`;
     // 分享卡：1200×630，失败不影响正文
     let ogImage = '';
     try {
@@ -1169,16 +1173,30 @@ async function runJob(job, signal) {
     } catch {
       /* 没 Chrome 或字体缺失时跳过 */
     }
-    await writeFile(
-      path.join(outDir, `generated-${job.id}-study.html`),
-      renderWebDoc(doc, { title, description: doc.dek, ogImage }),
-      'utf8',
-    );
+    if (isReport) {
+      await writeFile(
+        path.join(outDir, `report-${job.id}.html`),
+        renderReport(doc, {
+          title,
+          mode: job.reportMode === 'brief' ? 'brief' : 'standard',
+          platformName: job.source?.platformName || '',
+          sourceUrl: job.source?.url || '',
+          dek: doc.dek,
+        }),
+        'utf8',
+      );
+    } else {
+      await writeFile(
+        path.join(outDir, `generated-${job.id}-study.html`),
+        renderWebDoc(doc, { title, description: doc.dek, ogImage }),
+        'utf8',
+      );
+    }
 
     job.status = 'done';
     job.stage = '完成';
     job.progress = { done: (job.figures || []).filter(Boolean).length, total: job.script.blocks.length };
-    job.urls = { doc: url, study: url };
+    job.urls = isReport ? { doc: url, report: url } : { doc: url, study: url };
     job.sections = doc.sections.length;
     job.reading = { minutes: doc.meta.readMinutes };
     job.docVersion = DOC_VERSION;
@@ -1228,7 +1246,29 @@ async function refreshDocs() {
     }
     if (!job.script) continue;
     try {
-      await writeJobBook(job);
+      if (job.output === 'report') {
+        const doc = composeDocument({
+          title: job.title,
+          understanding: job.understanding,
+          script: job.script,
+          figures: job.figures,
+          depth: '学习',
+          model: job.config?.model || '',
+          brief: job.brief,
+          claims: job.claims,
+        });
+        await writeFile(path.join(outDir, `report-${job.id}.html`), renderReport(doc, {
+          title: job.title,
+          mode: job.reportMode === 'brief' ? 'brief' : 'standard',
+          platformName: job.source?.platformName || '',
+          sourceUrl: job.source?.url || '',
+          dek: doc.dek,
+        }), 'utf8');
+        job.docVersion = DOC_VERSION;
+        await saveJob(job);
+      } else {
+        await writeJobBook(job);
+      }
     } catch {
       /* 旧任务渲染失败时保留原文件 */
     }
@@ -1552,6 +1592,42 @@ const server = http.createServer(async (req, res) => {
         stats: book.stats || null,
         duplicates: book.duplicates || [],
       });
+    }
+
+    if (url.pathname === '/api/av' && req.method === 'POST') {
+      // 两种输入：octet-stream 上传音视频文件（x-file-name），或 JSON { url | text }。
+      const rawType = String(req.headers['content-type'] || '');
+      let input;
+      let filePath = '';
+      let tmpFile = '';
+      try {
+        if (rawType.includes('application/octet-stream')) {
+          const chunks = [];
+          let size = 0;
+          for await (const chunk of req) {
+            size += chunk.length;
+            if (size > 500 * 1024 * 1024) return send(res, 413, { error: '音视频超过 500MB' });
+            chunks.push(chunk);
+          }
+          await mkdir(path.join(dataDir, 'av'), { recursive: true });
+          tmpFile = path.join(dataDir, 'av', `upload-${Date.now()}`);
+          await writeFile(tmpFile, Buffer.concat(chunks));
+          filePath = tmpFile;
+          input = { source: 'file', filePath, title: decodeURIComponent(String(req.headers['x-file-name'] || '')) };
+        } else {
+          const body = await readJSON(req);
+          const link = String(body.url || '').trim();
+          if (link) input = { source: 'url', url: link.slice(0, 800), title: String(body.title || '').slice(0, 120) };
+          else return send(res, 400, { error: '没有提供链接或文件' });
+        }
+        const log = [];
+        const result = await avToTranscript(await loadConfig(), input, (m) => log.push(m));
+        return send(res, 200, { ...result, log });
+      } catch (err) {
+        return send(res, 400, { error: err.message, crawl: Boolean(err.crawl) });
+      } finally {
+        if (tmpFile) await rm(tmpFile, { force: true }).catch(() => {});
+      }
     }
 
     if (url.pathname === '/api/ingest' && req.method === 'POST') {
@@ -2004,6 +2080,14 @@ const server = http.createServer(async (req, res) => {
         config: {},
         created: Date.now(),
         figures: [],
+        ...(body.output === 'report'
+          ? {
+              output: 'report',
+              reportMode: body.reportMode === 'brief' ? 'brief' : 'standard',
+              source: body.sourceMeta || null,
+              approved: true, // 转写稿已由用户在输入框确认过，报告一键生成、不再停提纲
+            }
+          : {}),
       };
       if (tooManyRunning(res)) return;
       runningJobs.add(id);

@@ -50,6 +50,13 @@
         <p>上传 PDF / EPUB / TXT，再拆篇配图。</p>
         <span class="mode-meta">文本 / 文件 · 多篇合集</span>
       </button>
+      <button class="mode-card" data-mode="av" type="button">
+        <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 64 64"><rect x="8" y="16" width="34" height="32" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M42 26l14-8v28l-14-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="25" cy="32" r="5" fill="none" stroke="currentColor" stroke-width="2"/></svg></span>
+        <span class="mode-num">04</span>
+        <strong>音视频</strong>
+        <p>上传音视频或贴视频链接，转写后做精读报告。</p>
+        <span class="mode-meta">转写 · 精读 / 速览报告</span>
+      </button>
     </div>
 
     <div class="composer" id="composer">
@@ -142,12 +149,52 @@
         </div>
       </div>
 
+      <div id="src-av" hidden>
+        <div class="field-group">
+          <div class="group-head"><span>01</span><div><h3>音视频来源</h3><p>上传本地音视频，或粘贴 B站 / YouTube / 抖音 / 小红书视频链接。</p></div></div>
+          <label for="av-url">视频链接（可选）</label>
+          <input id="av-url" class="ui-input" placeholder="https://www.bilibili.com/video/BV... 或 YouTube / 抖音 / 小红书分享链接" />
+          <div class="row file-row" style="margin-top:8px">
+            <input type="file" id="av-file" accept="audio/*,video/*,.mp3,.m4a,.wav,.mp4,.mov,.webm,.flac,.aac" hidden />
+            <button id="av-file-btn" class="ghost" type="button">上传音视频</button>
+            <span class="hint" id="av-file-name">或选择一个本地音视频文件</span>
+          </div>
+          <label for="av-title">标题（可空）</label>
+          <input id="av-title" class="ui-input" placeholder="留空则用视频标题" />
+        </div>
+
+        <div class="field-group">
+          <div class="group-head"><span>02</span><div><h3>报告形态</h3><p>精读是逐节细读；速览只给要点和几张关键图。</p></div></div>
+          <div class="field">
+            <label for="av-mode">报告形式</label>
+            <select id="av-mode" class="ui-input">
+              <option value="standard">精读报告（逐节，带图）</option>
+              <option value="brief">速览报告（要点 + 少量图）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div class="group-head"><span>03</span><div><h3>取材与转写</h3><p>先转写成文字稿；确认后再生成报告。</p></div></div>
+          <div class="row">
+            <button class="primary" id="av-transcribe" type="button">开始取材转写</button>
+            <span class="hint" id="av-msg" aria-live="polite"></span>
+          </div>
+          <label for="av-transcript">转写稿（可编辑）</label>
+          <textarea id="av-transcript" class="ui-input" rows="8" placeholder="转写完成后会出现在这里，可直接修改后再生成报告"></textarea>
+          <div class="row" style="margin-top:10px">
+            <button class="primary big" id="av-generate" type="button">用这份转写稿生成报告</button>
+            <span class="hint" id="av-gen-msg" aria-live="polite"></span>
+          </div>
+        </div>
+      </div>
+
       <div class="composer-settings">
         <div class="field">
           <label for="figure-style">插图风格</label>
           <select id="figure-style" class="ui-input">
             <option value="standard">标准：关系清楚，带读图注释</option>
-            <option value="rich">丰富：更多构图变体、重点、图标和结论</option>
+            <option value="rich">丰富：更多构图变体、视觉重点、图标和结论</option>
             <option value="minimal">极简：只保留主关系和必要标签</option>
           </select>
         </div>

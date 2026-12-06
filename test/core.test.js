@@ -28,6 +28,7 @@ import { researchTopic, planTopicOutline } from '../src/pipeline/stages.js';
 import { composeDocument, docFromPages } from '../src/pipeline/document.js';
 import { renderWebDoc } from '../src/webdoc.js';
 import { renderTrajectory } from '../src/trajectory.js';
+import { renderReport } from '../src/report.js';
 import { sanitizeSvg, sanitizeJobVisuals } from '../src/sanitize.js';
 import { relaxFigure } from '../src/layout.js';
 import { reviewFigureVisual } from '../src/pipeline/stages.js';
@@ -977,4 +978,24 @@ test('llm：截断自动加大预算重试、取消即时中断', async () => {
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test('精读报告：standard 与 brief 两种模式都渲染，含结构与来源', () => {
+  const doc = composeDocument({
+    title: '视频报告',
+    understanding: { argument: { claim: '核心结论', steps: ['一', '二'] } },
+    script: { blocks: [
+      { title: '第一节', claim: '主张一', prose: ['正文一'], recap: '记住一' },
+      { title: '第二节', claim: '主张二', prose: ['正文二'] },
+    ] },
+    figures: [null, null],
+  });
+  const std = renderReport(doc, { mode: 'standard', platformName: 'B站', sourceUrl: 'https://b23.tv/x' });
+  assert.ok(std.includes('精读报告'));
+  assert.ok(std.includes('第一节') && std.includes('主张一'));
+  assert.ok(std.includes('report.css'));
+  assert.ok(std.includes('B站'));
+  const brief = renderReport(doc, { mode: 'brief' });
+  assert.ok(brief.includes('速览报告'));
+  assert.ok(brief.includes('rp-brief-list'));
 });

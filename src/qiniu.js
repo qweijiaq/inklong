@@ -53,6 +53,17 @@ function putFile({ mac, zone, bucket, key, filePath, mimeType }) {
   });
 }
 
+/** 通用上传：把本地文件传到七牛并返回公网直链（音视频转写要求百炼能下载到该 URL）。 */
+export async function uploadToQiniu(raw, filePath, key, mimeType = 'application/octet-stream') {
+  const q = normalizeQiniu(raw);
+  if (!qiniuReady(q)) throw new Error('七牛配置不完整：需要 AccessKey、SecretKey、bucket 和公开域名');
+  const mac = new qiniu.auth.digest.Mac(q.accessKey, q.secretKey);
+  const zone = await zoneFor(q.accessKey, q.bucket);
+  const safeKey = `${q.prefix}/${key}`.replace(/[^a-zA-Z0-9/._-]/g, '_');
+  await putFile({ mac, zone, bucket: q.bucket, key: safeKey, filePath, mimeType });
+  return { url: `${publicBase(q.domain)}/${safeKey}`, key: safeKey };
+}
+
 export async function testQiniu(raw) {
   const q = normalizeQiniu(raw);
   if (!q.accessKey || !q.secretKey || !q.bucket) throw new Error('先填 AccessKey、SecretKey 和 bucket');
