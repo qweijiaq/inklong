@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { PROVIDERS, findProvider } from './src/models.js';
 import { loadConfig, saveConfig, resolveModelConfig, publicConfig, dataDir, configFile } from './src/config.js';
 import { createModel, ping } from './src/llm.js';
-import { comprehend, writeScript, planFigure, critiqueFigure, reviewBook, verifyClaims, buildGlossary, mergeGlossary, researchTopic, planTopicOutline, planTrajectory, verifyTrajectory, reviewFigureVisual } from './src/pipeline/stages.js';
+import { comprehend, writeScript, planFigure, critiqueFigure, reviewBook, verifyClaims, buildGlossary, mergeGlossary, researchTopic, planTopicOutline, planTrajectory, verifyTrajectory, reviewFigureVisual, planSceneMetaphor } from './src/pipeline/stages.js';
+import { generateImage } from './src/imagegen.js';
 import { buildMarkdownBundle } from './src/markdown.js';
 import { buildFolioLayoutBundle } from './src/folio-layout.js';
 import { rasterizeSvg } from './src/raster.js';
@@ -868,6 +869,10 @@ async function runJob(job, signal) {
     job.stats = job.stats || { calls: 0, http: 0, input: 0, output: 0 };
     const model = createJobModel(job, cfg, signal);
     const reviewer = await createVisualReviewer(job, cfg, signal);
+    const imgCfg = saved.imageGen?.apiKey
+      ? { baseUrl: saved.imageGen.baseUrl || cfg.baseUrl, apiKey: saved.imageGen.apiKey, model: saved.imageGen.model, size: saved.imageGen.size }
+      : null;
+    if (imgCfg) push(`场景图走生图：${imgCfg.model || '默认模型'}`);
     push(`使用 ${cfg.model}`);
 
     const { title, text } = job;
@@ -920,6 +925,7 @@ async function runJob(job, signal) {
     let planned = 0;
     let failed = 0;
     const renderable = (figure) => {
+      if (typeof figure?.image === 'string' && /^data:image\//.test(figure.image)) return true;
       try {
         const out = renderFigure(figure);
         return checkOcclusion(out.boxes).length === 0;
@@ -940,6 +946,7 @@ async function runJob(job, signal) {
 
     // 三路并发同时画图，avoid 必须共享，否则彼此看不见对方刚选的图型。
     const usedTypes = new Set((job.figures || []).filter(Boolean).map((f) => f.type));
+    const usedMetaphors = new Set((job.figures || []).filter((f) => f?.metaphor).map((f) => f.metaphor));
     const planOne = async (i) => {
       const block = job.script.blocks[i];
       const key = hashKey('f', cacheScope(cfg), job.style || 'standard', block.title || '', block.visual || '', block.claim || '', job.revFigure || 0);
@@ -956,10 +963,26 @@ async function runJob(job, signal) {
                 r.error = `信息图渲染失败：${err.message}`;
               }
             }
+            if (r.figure && r.figure.type === 'scene' && imgCfg) {
+              try {
+                const meta = await planSceneMetaphor(model, block, { avoid: [...usedMetaphors] });
+                const { dataUri } = await generateImage(imgCfg, meta.prompt);
+                r.figure = { ...r.figure, image: dataUri, metaphor: meta.metaphor || '', caption: r.figure.caption || meta.subject || '' };
+                if (meta.metaphor) usedMetaphors.add(meta.metaphor);
+                push(`图 ${i + 1} 场景生图完成：${meta.metaphor || meta.subject || ''}`);
+              } catch (err) {
+                delete r.figure.image;
+                push(`图 ${i + 1} 场景生图失败，回退手绘 SVG：${err.message}`);
+              }
+            }
             return r;
           };
 
           const inspect = async (figure) => {
+            // 已经生好图的场景：lint/几何/文本 critique 都是针对 SVG 规格的，直接放行。
+            if (typeof figure.image === 'string' && /^data:image\//.test(figure.image)) {
+              return { issues: [], figure };
+            }
             const lintIssues = [...lintFigure(figure, block), ...figureQualityIssues(figure)];
             if (lintIssues.length > 0) return { issues: lintIssues, figure };
 
@@ -1269,15 +1292,21 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/api/config' && req.method === 'POST') {
       const patch = await readJSON(req);
-      if (patch.qiniu) {
+      if (patch.qiniu || patch.imageGen) {
         const current = await loadConfig();
-        const prev = current.qiniu || {};
-        patch.qiniu = {
-          ...prev,
-          ...patch.qiniu,
-          accessKey: patch.qiniu.accessKey || prev.accessKey || '',
-          secretKey: patch.qiniu.secretKey || prev.secretKey || '',
-        };
+        if (patch.qiniu) {
+          const prev = current.qiniu || {};
+          patch.qiniu = {
+            ...prev,
+            ...patch.qiniu,
+            accessKey: patch.qiniu.accessKey || prev.accessKey || '',
+            secretKey: patch.qiniu.secretKey || prev.secretKey || '',
+          };
+        }
+        if (patch.imageGen) {
+          const prev = current.imageGen || {};
+          patch.imageGen = { ...prev, ...patch.imageGen, apiKey: patch.imageGen.apiKey || prev.apiKey || '' };
+        }
       }
       const next = await saveConfig(patch);
       return send(res, 200, { config: publicConfig(next) });

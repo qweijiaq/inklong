@@ -222,6 +222,24 @@
       </div>
 
       <div class="settings-card">
+        <h2>场景图生图（可选）</h2>
+        <p class="hint">填了之后，场景图改由图像生成模型出图（模型先发明一个怪诞隐喻再画），换来更大胆的画面；不填或生成失败时自动回退手绘 SVG，不会丢图。需 OpenAI 兼容的 /images/generations 端点。</p>
+        <label for="imagegen-baseurl">生图接口地址（留空则沿用主模型地址）</label>
+        <input id="imagegen-baseurl" class="ui-input" placeholder="例如 https://api.openai.com/v1" autocomplete="off" />
+        <label for="imagegen-model">生图模型</label>
+        <input id="imagegen-model" class="ui-input" placeholder="例如 gpt-image-1 / flux-1.1-pro / gemini-2.5-flash-image" autocomplete="off" />
+        <label for="imagegen-key">生图 API Key</label>
+        <input id="imagegen-key" class="ui-input" type="password" placeholder="留空则用主模型 key" autocomplete="off" />
+        <label for="imagegen-size">画面尺寸</label>
+        <select id="imagegen-size" class="ui-input">
+          <option value="1536x1024">横版 3:2（默认，正文插图）</option>
+          <option value="1024x1024">方形 1:1</option>
+          <option value="1024x1536">竖版 2:3</option>
+        </select>
+        <p class="hint" id="imagegen-state"></p>
+      </div>
+
+      <div class="settings-card">
         <h2>七牛云发布</h2>
         <p class="hint">把轨迹页上传到七牛，得到一个可以直接分享的静态链接。需要公开读的 bucket 和已绑定的域名。</p>
         <label for="qiniu-ak">AccessKey</label>

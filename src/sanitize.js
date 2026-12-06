@@ -15,7 +15,9 @@ export function sanitizeSvg(raw) {
     .replace(/<object\b[\s\S]*?<\/object\s*>/gi, '')
     .replace(/<animate\b[^>]*attributeName\s*=\s*(?:"|')?(?:xlink:)?href/i, '<animate')
     .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(?:xlink:)?href\s*=\s*(?:"\s*(?:javascript|vbscript|data)\s*:[^"]*"|'\s*(?:javascript|vbscript|data)\s*:[^']*')/gi, 'href="#"');
+    // 只挡可执行 URI；保留 data:image/* 这类内联位图（场景图生图后是 base64 PNG）。
+    .replace(/(?:xlink:)?href\s*=\s*(?:"\s*(?:javascript|vbscript)\s*:[^"]*"|'\s*(?:javascript|vbscript)\s*:[^']*')/gi, 'href="#"')
+    .replace(/(?:xlink:)?href\s*=\s*(?:"\s*data\s*:\s*text\/html[^"]*"|'\s*data\s*:\s*text\/html[^']*')/gi, 'href="#"');
   return svg;
 }
 

@@ -21,6 +21,7 @@ const DEFAULTS = {
   figureStyle: 'standard',
   visualReview: 'off', // off=不审 / auto=配了视觉模型才审 / on=强制用当前或视觉模型审
   visionModel: '',
+  imageGen: { baseUrl: '', apiKey: '', model: '', size: '1536x1024' }, // 场景图生图（可选，空则场景仍用 SVG）
   qiniu: { accessKey: '', secretKey: '', bucket: '', domain: '', prefix: 'trajectory' },
 };
 
@@ -73,6 +74,16 @@ export function publicConfig(cfg) {
     figureStyle: ['standard', 'rich', 'minimal'].includes(cfg.figureStyle) ? cfg.figureStyle : 'standard',
     visualReview: ['off', 'auto', 'on'].includes(cfg.visualReview) ? cfg.visualReview : 'off',
     visionModel: cfg.visionModel || '',
+    imageGen: (() => {
+      const g = cfg.imageGen || {};
+      return {
+        baseUrl: g.baseUrl || '',
+        model: g.model || '',
+        size: g.size || '1536x1024',
+        hasKey: Boolean(g.apiKey),
+        ready: Boolean(g.apiKey && (g.model || g.baseUrl)),
+      };
+    })(),
     folioBaseUrl: cfg.folioBaseUrl || '',
     folioMode: cfg.folioMode === 'book' ? 'book' : 'series',
     hasFolioToken: Boolean(cfg.folioToken),

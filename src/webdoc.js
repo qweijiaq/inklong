@@ -6,13 +6,17 @@ function esc(s) {
 
 function figureBlock(fig, fallbackName = '', sectionId = '') {
   if (!fig) return '';
+  const title = fig.title ? `<div class="doc-figure-title">${esc(fig.title)}</div>` : '';
+  const caption = fig.caption
+    ? `<figcaption><span>图 ${esc(fig.no || '')}</span>${esc(fig.caption)}</figcaption>`
+    : '';
+  const label = fig.title || fig.caption || fallbackName || '插图';
+  // 场景图走生图：fig.image 是 base64 data URI，直接内联为 <img>，不再过 SVG 渲染。
+  if (typeof fig.image === 'string' && /^data:image\//.test(fig.image)) {
+    return `<figure class="doc-figure doc-figure-photo" aria-label="${esc(label)}">${title}<div class="doc-figure-frame"><img src="${fig.image}" alt="${esc(label)}" loading="lazy" /></div>${caption}</figure>`;
+  }
   try {
     const out = renderFigure({ ...fig, ariaName: fig.ariaName || fallbackName });
-    const title = fig.title ? `<div class="doc-figure-title">${esc(fig.title)}</div>` : '';
-    const caption = fig.caption
-      ? `<figcaption><span>图 ${esc(fig.no || '')}</span>${esc(fig.caption)}</figcaption>`
-      : '';
-    const label = fig.title || fig.caption || fallbackName || '插图';
     return `<figure class="doc-figure" aria-label="${esc(label)}">${title}<div class="doc-figure-frame">${out.svg}</div>${caption}</figure>`;
   } catch (err) {
     console.warn(

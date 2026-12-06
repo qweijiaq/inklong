@@ -379,6 +379,15 @@ body {
   width: 100%;
   height: auto;
 }
+.doc-figure-photo .doc-figure-frame {
+  padding: clamp(6px, 1.2vw, 14px);
+}
+.doc-figure-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
 .doc-figure-title {
   font-family: var(--sans);
   font-size: 12px;

@@ -763,3 +763,32 @@ export async function reviewFigureVisual(model, block, dataUri, figureType = '',
     return { ok: true, issues: [] }; // 审稿输出坏掉时不冤枉图
   }
 }
+
+// 场景图生图：先逼模型「发明隐喻」（抽象→物理动作→低科技物件→角色动作），再出画面 prompt。
+// 借鉴 ian-xiaohei 的原创隐喻三步法 + 反重复；场景图不做零件堆叠。
+const SCENE_METAPHOR_SYSTEM = `你是给中文长文配「场景插图」的插画导演。目标不是把正文零件摆一摆，而是把这一节的核心判断变成一张有记忆点、怪诞但成立的画面。
+步骤（内部完成，不要输出过程）：
+1. 把抽象概念换成一个物理动作：卡住、漏掉、变重、分拣、沉淀、发酵、开门、折叠、拆包、回流、称重、守门、搬运。
+2. 把系统/关系换成一个低科技物件：坏机器、纸箱、抽屉、水管、邮筒、怪表盘、秤、井、梯子、闸门、转盘、黑盒、打孔器、晾衣绳、漏斗。
+3. 让一个角色（小人）承担核心动作：不是站旁边，而是卡在机器里、拉错线、守门、称重、扶梯子、把东西塞进怪装置。
+反重复：优先使用本章还没用过的隐喻；不要复刻常见构图（传送带断点、牵线路径、漏斗分拣、盖章工具箱）。
+只输出 JSON：{"metaphor":"一句话说明这张图表达的怪诞隐喻（≤30字）","subject":"角色在做什么（≤20字）","objects":["物件1","物件2"],"prompt":"给生图模型的英文画面描述：16:9 横版、纯白背景、黑色手绘线稿、大量留白、少量红橙蓝中文批注、无标题文字、无 PPT 感、无阴影渐变"}`;
+
+export async function planSceneMetaphor(model, block, { avoid = [] } = {}) {
+  const raw = await model.complete({
+    stage: 'scene-metaphor',
+    system: SCENE_METAPHOR_SYSTEM,
+    prompt: `这一节的主张：${block.claim || block.title || ''}\n要画的内容：${block.visual || block.claim || ''}\n${avoid.length ? `本章已用过的隐喻/物件（尽量换新的）：${avoid.join('、')}\n` : ''}正文：${(block.prose || []).join(' ').slice(0, 600)}`,
+    timeoutMs: 120000,
+    attempts: 2,
+  });
+  const data = parseJSON(raw);
+  const prompt = text(data?.prompt, 700);
+  if (!prompt) throw new Error('场景隐喻没有产出画面描述');
+  return {
+    metaphor: text(data?.metaphor, 60),
+    subject: text(data?.subject, 40),
+    objects: list(data?.objects, 3).map((x) => text(x, 24)).filter(Boolean),
+    prompt,
+  };
+}

@@ -842,6 +842,14 @@ async function loadState() {
   $('#figure-style').value = data.config.figureStyle || 'standard';
   $('#visual-review').value = data.config.visualReview || 'off';
   $('#vision-model').value = data.config.visionModel || '';
+  const ig = data.config.imageGen || {};
+  $('#imagegen-baseurl').value = ig.baseUrl || '';
+  $('#imagegen-model').value = ig.model || '';
+  $('#imagegen-size').value = ig.size || '1536x1024';
+  $('#imagegen-key').placeholder = ig.hasKey ? '已保存，留空不修改' : '留空则用主模型 key';
+  $('#imagegen-state').textContent = ig.ready
+    ? `已启用：${ig.model || '默认生图模型'}，场景图会走生图。`
+    : '未启用：场景图仍用手绘 SVG。';
   $('#folio-state').textContent = data.config.hasFolioToken
     ? '已保存 token（不显示）。发布时会创建一篇 folio 草稿并上传插图。'
     : '还没有保存 token。发布前先在 folio 登录，从浏览器本地存储复制 token。';
@@ -917,6 +925,16 @@ async function saveConfig() {
     figureStyle: $('#figure-style')?.value || 'standard',
     visualReview: $('#visual-review')?.value || 'off',
     visionModel: $('#vision-model')?.value.trim() || '',
+    imageGen: (() => {
+      const patch = {
+        baseUrl: $('#imagegen-baseurl')?.value.trim() || '',
+        model: $('#imagegen-model')?.value.trim() || '',
+        size: $('#imagegen-size')?.value || '1536x1024',
+      };
+      const key = $('#imagegen-key')?.value.trim();
+      if (key) patch.apiKey = key;
+      return patch;
+    })(),
     folioBaseUrl: $('#folio-baseurl').value.trim(),
     folioMode: $('#folio-mode').value,
   };
