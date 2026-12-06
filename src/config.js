@@ -76,13 +76,15 @@ export function publicConfig(cfg) {
     visionModel: cfg.visionModel || '',
     imageGen: (() => {
       const g = cfg.imageGen || {};
+      const ready = Boolean(g.model && (g.apiKey || cfg.apiKey));
       return {
         baseUrl: g.baseUrl || '',
         model: g.model || '',
         size: g.size || '1536x1024',
         negativePrompt: g.negativePrompt || '',
         hasKey: Boolean(g.apiKey),
-        ready: Boolean(g.apiKey && (g.model || g.baseUrl)),
+        usesMainKey: Boolean(g.model && !g.apiKey && cfg.apiKey),
+        ready,
       };
     })(),
     folioBaseUrl: cfg.folioBaseUrl || '',

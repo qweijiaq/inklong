@@ -217,8 +217,16 @@
           <option value="auto">自动：填了视觉模型才启用（推荐）</option>
           <option value="on">强制：用视觉模型或当前模型审</option>
         </select>
-        <label for="vision-model">视觉模型（可选，同服务商下的支持图片的模型名）</label>
-        <input id="vision-model" class="ui-input" placeholder="例如 gemini-2.5-flash / qwen-vl-max，留空则用当前模型" autocomplete="off" />
+        <label for="vision-model">视觉模型（可选，留空则用当前模型）</label>
+        <div class="row">
+          <input id="vision-model" class="ui-input" placeholder="点右侧拉取，或手填如 qwen-vl-max" autocomplete="off" style="flex:1" />
+          <button id="vision-pull" class="ghost" type="button" style="flex:0 0 auto">拉取视觉模型</button>
+        </div>
+        <p class="hint" id="vision-pull-msg"></p>
+        <div class="row" style="margin-top:10px">
+          <button class="primary" id="review-save" type="button">保存审稿设置</button>
+        </div>
+        <p class="hint" id="review-state"></p>
       </div>
 
       <div class="settings-card">
@@ -227,7 +235,11 @@
         <label for="imagegen-baseurl">生图接口地址（留空则沿用主模型地址）</label>
         <input id="imagegen-baseurl" class="ui-input" placeholder="千问：https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" autocomplete="off" />
         <label for="imagegen-model">生图模型</label>
-        <input id="imagegen-model" class="ui-input" placeholder="千问：qwen-image-3.0；OpenAI：gpt-image-1" autocomplete="off" />
+        <div class="row">
+          <input id="imagegen-model" class="ui-input" placeholder="点右侧拉取，或手填如 qwen-image-3.0" autocomplete="off" style="flex:1" />
+          <button id="imagegen-pull" class="ghost" type="button" style="flex:0 0 auto">拉取图像模型</button>
+        </div>
+        <p class="hint" id="imagegen-pull-msg"></p>
         <label for="imagegen-key">生图 API Key</label>
         <input id="imagegen-key" class="ui-input" type="password" placeholder="留空则用主模型 key" autocomplete="off" />
         <label for="imagegen-size">画面尺寸</label>
@@ -239,6 +251,9 @@
         </select>
         <label for="imagegen-negative">反向提示词（可选，千问 3.0 支持）</label>
         <input id="imagegen-negative" class="ui-input" placeholder="例如：realistic photo, 3d render, gradient, shadow" autocomplete="off" />
+        <div class="row" style="margin-top:10px">
+          <button class="primary" id="imagegen-save" type="button">保存生图配置</button>
+        </div>
         <p class="hint" id="imagegen-state"></p>
       </div>
 

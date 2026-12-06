@@ -781,9 +781,14 @@ function fillModels() {
   $('#provider-note').textContent = p.note || '';
   $('#provider-note').hidden = !p.note;
 
+  // 当前已保存的模型可能不在内置列表里（如手动填的 qwen3.8-flash），要并进候选，避免“模型没了”。
+  const savedModel = state.config?.provider === p.id ? state.config.model : '';
+  const baseModels = isCustom ? [] : [...p.models];
+  if (savedModel && !baseModels.includes(savedModel)) baseModels.unshift(savedModel);
+
   ui.model._set(
-    isCustom ? [] : p.models.map((m) => ({ value: m, label: m })),
-    isCustom ? '' : state.config?.provider === p.id ? state.config.model : p.models[0],
+    baseModels.map((m) => ({ value: m, label: m })),
+    isCustom ? '' : (savedModel || p.models[0]),
   );
   $('#model-select').hidden = isCustom;
   $('#model-custom').hidden = !isCustom;
@@ -842,6 +847,9 @@ async function loadState() {
   $('#figure-style').value = data.config.figureStyle || 'standard';
   $('#visual-review').value = data.config.visualReview || 'off';
   $('#vision-model').value = data.config.visionModel || '';
+  $('#review-state').textContent = data.config.visualReview === 'off' || !data.config.visualReview
+    ? '当前：视觉审稿关闭。'
+    : `当前：${data.config.visualReview === 'auto' ? '自动' : '强制'}${data.config.visionModel ? '，视觉模型 ' + data.config.visionModel : '，用当前模型'}。`;
   const ig = data.config.imageGen || {};
   $('#imagegen-baseurl').value = ig.baseUrl || '';
   $('#imagegen-model').value = ig.model || '';
@@ -849,8 +857,10 @@ async function loadState() {
   $('#imagegen-negative').value = ig.negativePrompt || '';
   $('#imagegen-key').placeholder = ig.hasKey ? '已保存，留空不修改' : '留空则用主模型 key';
   $('#imagegen-state').textContent = ig.ready
-    ? `已启用：${ig.model || '默认生图模型'}，场景图会走生图。`
-    : '未启用：场景图仍用手绘 SVG。';
+    ? `已启用：${ig.model}${ig.usesMainKey ? '（复用主模型 key）' : ''}，场景图会走生图。`
+    : ig.model
+      ? '填了模型但还没有可用 key（主模型也没配 key），场景图仍用手绘 SVG。'
+      : '未启用：场景图仍用手绘 SVG。填「生图模型」即可，地址和 key 可留空复用主模型。';
   $('#folio-state').textContent = data.config.hasFolioToken
     ? '已保存 token（不显示）。发布时会创建一篇 folio 草稿并上传插图。'
     : '还没有保存 token。发布前先在 folio 登录，从浏览器本地存储复制 token。';
@@ -1073,11 +1083,140 @@ $('#test-config').addEventListener('click', async () => {
   }
 });
 
+function imageGenPatch() {
+  const patch = {
+    baseUrl: $('#imagegen-baseurl')?.value.trim() || '',
+    model: $('#imagegen-model')?.value.trim() || '',
+    size: $('#imagegen-size')?.value || '1536x1024',
+    negativePrompt: $('#imagegen-negative')?.value.trim() || '',
+  };
+  const key = $('#imagegen-key')?.value.trim();
+  if (key) patch.apiKey = key;
+  return patch;
+}
+
+// 生图配置独立保存，避免和主模型卡片的保存按钮混淆、刷新后丢字段。
+const imageGenSave = $('#imagegen-save');
+if (imageGenSave) {
+  imageGenSave.addEventListener('click', async () => {
+    imageGenSave.disabled = true;
+    try {
+      const data = await api('/api/config', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ imageGen: imageGenPatch() }),
+      });
+      state.config = data.config;
+      $('#imagegen-key').value = '';
+      const ig = data.config.imageGen || {};
+      $('#imagegen-key').placeholder = ig.hasKey ? '已保存，留空不修改' : '留空则用主模型 key';
+      $('#imagegen-state').textContent = ig.ready
+        ? `已保存并启用：${ig.model || '默认生图模型'}。场景图会走生图。`
+        : '已保存，但还没填全（需要 key 和模型）——场景图仍用手绘 SVG。';
+    } catch (err) {
+      $('#imagegen-state').textContent = `保存失败：${err.message}`;
+    } finally {
+      imageGenSave.disabled = false;
+    }
+  });
+}
+
+const imageGenPull = $('#imagegen-pull');
+if (imageGenPull) {
+  imageGenPull.addEventListener('click', async () => {
+    const msg = $('#imagegen-pull-msg');
+    const baseUrl = $('#imagegen-baseurl').value.trim();
+    const key = $('#imagegen-key').value.trim();
+    const p = providerById(ui.provider._value());
+    msg.textContent = '拉取中…';
+    try {
+      const qs = new URLSearchParams({ provider: p.id, kind: 'image' });
+      if (baseUrl) qs.set('baseUrl', baseUrl);
+      if (key) qs.set('apiKey', key);
+      const data = await api(`/api/models?${qs.toString()}`);
+      if (!data.models?.length) {
+        msg.textContent = data.note || '没拉到图像模型（这家服务商可能不提供 /models 或没有图像模型），请手填模型名，如 qwen-image-3.0';
+        return;
+      }
+      showModelPicker(data.models, $('#imagegen-model'));
+      msg.textContent = `${data.note}：点上面下拉选一个，或直接在输入框改。`;
+    } catch (err) {
+      msg.textContent = err.message;
+    }
+  });
+}
+
+// 拉取到的模型用一个临时列表让用户自己选，选完写回目标输入框。
+function showModelPicker(models, targetInput) {
+  let picker = document.querySelector('#model-picker-host');
+  if (!picker) {
+    picker = document.createElement('div');
+    picker.id = 'model-picker-host';
+    picker.style.marginTop = '8px';
+    targetInput.insertAdjacentElement('afterend', picker);
+  }
+  const cur = models.includes(targetInput.value.trim()) ? targetInput.value.trim() : models[0];
+  makeSelect(picker, {
+    items: models.map((m) => ({ value: m, label: m })),
+    value: cur,
+    label: '选择模型',
+    onChange: (v) => { targetInput.value = v; },
+  });
+  targetInput.value = cur;
+}
+
+// 视觉审稿：拉取候选 + 独立保存
+const visionPull = $('#vision-pull');
+if (visionPull) {
+  visionPull.addEventListener('click', async () => {
+    const msg = $('#vision-pull-msg');
+    const p = providerById(ui.provider._value());
+    msg.textContent = '拉取中…';
+    try {
+      const data = await api(`/api/models?provider=${encodeURIComponent(p.id)}&kind=all`);
+      const vlm = (data.models || []).filter((m) => /vl|vision|omni|4o|4\.1|gemini|claude|gpt-5|qwen3-vl|qwen-vl|glm-4v|internvl|llava/i.test(m));
+      if (!vlm.length) {
+        msg.textContent = '没识别到视觉模型（有些服务商不标注），可直接手填模型名';
+        return;
+      }
+      showModelPicker(vlm, $('#vision-model'));
+      msg.textContent = `识别到 ${vlm.length} 个可能支持图片的模型，选一个或手填。`;
+    } catch (err) {
+      msg.textContent = err.message;
+    }
+  });
+}
+const reviewSave = $('#review-save');
+if (reviewSave) {
+  reviewSave.addEventListener('click', async () => {
+    reviewSave.disabled = true;
+    try {
+      const data = await api('/api/config', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          visualReview: $('#visual-review').value || 'off',
+          visionModel: $('#vision-model').value.trim() || '',
+        }),
+      });
+      state.config = data.config;
+      const vr = data.config.visualReview || 'off';
+      $('#review-state').textContent = vr === 'off'
+        ? '已保存：视觉审稿关闭。'
+        : `已保存：${vr === 'auto' ? '自动' : '强制'}${data.config.visionModel ? '，视觉模型 ' + data.config.visionModel : '，用当前模型'}。`;
+    } catch (err) {
+      $('#review-state').textContent = `保存失败：${err.message}`;
+    } finally {
+      reviewSave.disabled = false;
+    }
+  });
+}
+
 $('#refresh-models').addEventListener('click', async () => {  const p = providerById(ui.provider._value());
   const msg = $('#setup-msg');
   msg.textContent = '拉取中…';
   try {
-    const data = await api(`/api/models?provider=${encodeURIComponent(p.id)}`);
+    const data = await api(`/api/models?provider=${encodeURIComponent(p.id)}&kind=text`);
     if (data.models?.length && p.id !== 'custom') {
       const currentModel = ui.model._value();
       const next = data.models.includes(currentModel) ? currentModel : data.models[0];

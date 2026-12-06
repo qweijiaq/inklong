@@ -55,6 +55,7 @@ const PORT = Number(process.env.PORT || 8789);
 const jobs = new Map();
 const startedAt = Date.now();
 const jobAborts = new Map();
+const modelsCache = new Map();
 
 function tooManyRunning(res) {
   if (runningJobs.size < MAX_RUNNING_JOBS) return false;
@@ -869,10 +870,10 @@ async function runJob(job, signal) {
     job.stats = job.stats || { calls: 0, http: 0, input: 0, output: 0 };
     const model = createJobModel(job, cfg, signal);
     const reviewer = await createVisualReviewer(job, cfg, signal);
-    const imgCfg = saved.imageGen?.apiKey
+    const imgCfg = saved.imageGen?.model
       ? {
           baseUrl: saved.imageGen.baseUrl || cfg.baseUrl,
-          apiKey: saved.imageGen.apiKey,
+          apiKey: saved.imageGen.apiKey || cfg.apiKey,
           model: saved.imageGen.model,
           size: saved.imageGen.size,
           negativePrompt: saved.imageGen.negativePrompt || '',
@@ -1363,19 +1364,29 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/api/models' && req.method === 'GET') {
       const id = url.searchParams.get('provider');
+      const kind = ['text', 'image', 'all'].includes(url.searchParams.get('kind')) ? url.searchParams.get('kind') : 'text';
       const provider = findProvider(id);
-      const cfg = await resolveModelConfig({ provider: provider.id });
+      // 生图卡片可传自己的 baseUrl/key；否则用主模型配置。
+      const ownBase = String(url.searchParams.get('baseUrl') || '').trim();
+      const cfg = ownBase
+        ? { baseUrl: ownBase, apiKey: String(url.searchParams.get('apiKey') || '').trim() || (await resolveModelConfig({ provider: provider.id })).apiKey, protocol: 'openai', headers: {} }
+        : await resolveModelConfig({ provider: provider.id });
       if (!cfg.apiKey && provider.id !== 'ollama') {
         return send(res, 400, { error: '先在下面填好 key，再刷新列表' });
       }
-      if (provider.protocol !== 'openai') {
-        return send(res, 200, { models: provider.models, note: '这家服务商不支持自动拉取，先用内置列表' });
+      if (cfg.protocol !== 'openai') {
+        return send(res, 200, { models: [], note: '这家服务商不支持自动拉取，请手动填模型名' });
+      }
+
+      const isImageModel = (mid) => /image|imagen|flux|dall|midjourney|stable-diffusion|\bsd[-_]|seedream|kolors|wan(?:2|x)?[\d.]*-image|z-image|t2i|txt2img/i.test(String(mid));
+      const baseKey = cfg.baseUrl.replace(/\/+$/, '');
+      const cacheKey = `models:${baseKey}:${kind}`;
+      const cached = modelsCache.get(cacheKey);
+      if (cached && Date.now() - cached.at < 5 * 60 * 1000) {
+        return send(res, 200, { models: cached.ids, note: `拉取到 ${cached.ids.length} 个${kind === 'image' ? '图像' : '对话'}模型（缓存）` });
       }
       try {
-        const modelsUrl =
-          provider.id === 'opencode-go'
-            ? 'https://opencode.ai/inference/go/v1/models'
-            : `${cfg.baseUrl.replace(/\/+$/, '')}/models`;
+        const modelsUrl = id === 'opencode-go' ? 'https://opencode.ai/inference/go/v1/models' : `${baseKey}/models`;
         const r = await fetch(modelsUrl, {
           headers: { authorization: `Bearer ${cfg.apiKey}`, ...(cfg.headers || {}) },
           signal: AbortSignal.timeout(15000),
@@ -1385,15 +1396,17 @@ const server = http.createServer(async (req, res) => {
         const raw = data.data || data.models || [];
         let ids = raw.map((m) => m.id || m.name).filter(Boolean);
         if (id === 'opencode' || id === 'opencode-go') {
-          ids = raw
-            .filter((m) => m.api && m.api['chat-completions'])
-            .map((m) => m.id)
-            .filter(Boolean);
+          ids = raw.filter((m) => m.api && m.api['chat-completions']).map((m) => m.id).filter(Boolean);
         }
-        ids = [...new Set(ids)].sort();
-        return send(res, 200, { models: ids, note: `拉取到 ${ids.length} 个模型` });
+        ids = [...new Set(ids)];
+        if (kind === 'image') ids = ids.filter(isImageModel);
+        else if (kind === 'text') ids = ids.filter((mid) => !isImageModel(mid));
+        ids.sort();
+        modelsCache.set(cacheKey, { ids, at: Date.now() });
+        const label = kind === 'image' ? '图像' : kind === 'text' ? '对话' : '';
+        return send(res, 200, { models: ids, note: `拉取到 ${ids.length} 个${label}模型` });
       } catch (err) {
-        return send(res, 200, { models: provider.models, note: `自动拉取失败：${err.message}` });
+        return send(res, 200, { models: [], note: `自动拉取失败：${err.message}` });
       }
     }
 
