@@ -28,6 +28,7 @@ import { renderTrajectory } from './src/trajectory.js';
 import { checkTrajectory } from './src/trajectory-check.js';
 import { renderTrajectoryOg } from './src/og.js';
 import { testQiniu, publishTrajectory, publishWebdoc, normalizeQiniu, qiniuReady } from './src/qiniu.js';
+import { registerFolioWork, workSummaryOf } from './src/folio-work.js';
 import { hydrateInfographic } from './src/figures/infographic.js';
 import { sanitizeFigure, sanitizeJobVisuals } from './src/sanitize.js';
 import { send, readJSON, safeJoin, serveFile, blockedRequest, sendZipBuffer, sendZip, sendStaticZip } from './src/server/http.js';
@@ -1503,7 +1504,22 @@ const server = http.createServer(async (req, res) => {
           : await publishWebdoc({ job, cfg, outDir });
         job.qiniu = { url: result.url, keys: result.keys, publishedAt: new Date().toISOString(), kind: isTrajectory ? 'trajectory' : 'webdoc' };
         await saveJob(job);
-        return send(res, 200, result);
+        // 顺手登记到 folio 的外链作品墙（人生轨迹 / 影音观止）。
+        // 失败不影响「已发布到七牛」，只把结果带回前端提示。
+        let folio = null;
+        if (cfg.folioBaseUrl && cfg.folioToken) {
+          folio = await registerFolioWork(cfg, {
+            kind: job.output === 'trajectory' ? 'trajectory' : 'webdoc',
+            jobId: job.id,
+            title: job.title || job.trajectory?.title || '未命名作品',
+            summary: workSummaryOf(job),
+            origin: job.origin || job.trajectory?.origin || '',
+            url: result.url,
+            coverUrl: job.ogImage ? `${new URL(result.url).origin}${new URL(result.url).pathname.replace(/index\.html$/, 'og.png')}` : '',
+            publishedAt: job.qiniu.publishedAt,
+          });
+        }
+        return send(res, 200, { ...result, folio });
       } catch (err) {
         return send(res, 500, { error: `七牛发布失败：${err.message}` });
       }

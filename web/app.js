@@ -1035,7 +1035,10 @@ async function publishToQiniu(id, btn) {
   try {
     const res = await api(`/api/job/${id}/publish/qiniu`, { method: 'POST' });
     try { await navigator.clipboard.writeText(res.url); } catch {}
-    uiToast('已发布，链接已复制');
+    // 有登记到 folio 时把结果显示出来：用户能一眼知道作品墙里也有了这张卡。
+    if (res.folio?.ok) uiToast(res.folio.updated ? '已发布，并更新了作品墙卡片' : '已发布，并登记到作品墙');
+    else if (res.folio && !res.folio.skipped) uiAlert(`已发布到七牛，但登记作品墙失败：${res.folio.error}`);
+    else uiToast('已发布，链接已复制');
     openExternal(res.url);
     renderShelf();
   } catch (err) {
