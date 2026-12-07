@@ -22,6 +22,7 @@ import JSZip from 'jszip';
 import { composeDocument } from './src/pipeline/document.js';
 import { renderWebDoc } from './src/webdoc.js';
 import { renderReport } from './src/report.js';
+import { extractKeyInfo, missingEntities, missingViewpoints } from './src/pipeline/coverage.js';
 import { avToTranscript } from './src/av.js';
 import { renderTrajectory } from './src/trajectory.js';
 import { checkTrajectory } from './src/trajectory-check.js';
@@ -49,7 +50,7 @@ const runningJobs = new Set();
 const MAX_CHAPTER_CHARS = 60000;
 const DOC_VERSION = 7; // v7: 事实核查结果落成品（节内待核实标记 + 文末区块）
 // 改动 src/pipeline/prompts.js 时手动 +1，避免旧缓存把新提示词顶掉。
-const PROMPT_VERSION = 'p7';
+const PROMPT_VERSION = 'p8';
 const MAX_SECTIONS = 20;
 const MAX_STOPS = 30;
 const MAX_RUNNING_JOBS = 2;
@@ -59,6 +60,12 @@ const jobs = new Map();
 const startedAt = Date.now();
 const jobAborts = new Map();
 const modelsCache = new Map();
+// 单次 runJob 内的场景生图缓存（节 index → 图字段），避免重画时重复生图；不进磁盘。
+const sceneImageCaches = new Map();
+function getSceneCache(jobId) {
+  if (!sceneImageCaches.has(jobId)) sceneImageCaches.set(jobId, {});
+  return sceneImageCaches.get(jobId);
+}
 
 function tooManyRunning(res) {
   if (runningJobs.size < MAX_RUNNING_JOBS) return false;
@@ -915,18 +922,72 @@ async function runJob(job, signal) {
 
     if (job.cancelRequested) throw new Error('已取消');
 
+    let reportKeyInfo = null;
+    if (job.output === 'report' && job.script) {
+      // 已有讲稿（续跑/重排）：直接抽一次用于兜底覆盖检查。
+      reportKeyInfo = await extractKeyInfo(model, reviewSource).catch(() => null);
+    }
+
     if (!job.script) {
       job.stage = '写讲稿';
       push('写讲稿（学习版）');
-      const scriptDetail = job.output === 'report' ? REPORT_DETAIL_GUIDE : '';
+      let scriptDetail = job.output === 'report' ? REPORT_DETAIL_GUIDE : '';
+      // 报告模式：先抽原文的关键实体和作者观点，直接喂给讲稿，避免"先写泛、再重写"的往返。
+      let keyFingerprint = '';
+      if (job.output === 'report') {
+        push('提取原文关键实体与观点…');
+        reportKeyInfo = await extractKeyInfo(model, reviewSource).catch(() => null);
+        if (reportKeyInfo && (reportKeyInfo.entities.length || reportKeyInfo.viewpoints.length)) {
+          keyFingerprint = 'ki' + reportKeyInfo.entities.length + 'v' + reportKeyInfo.viewpoints.length;
+          scriptDetail += `\n\n【原文里必须写进正文的具体内容，不许抽象化】\n具体人物/机构/数字/地名：${reportKeyInfo.entities.join('、')}\n必须保留的作者观点（原意保留并标明"${reportKeyInfo.viewpoints[0]?.who || '作者'}认为"）：\n${reportKeyInfo.viewpoints.map((v) => `- （${v.who}）${v.claim}`).join('\n')}`;
+        }
+      }
       job.script = await cached(
-        hashKey('s', cacheScope(cfg), text, job.revScript || 0, (job.glossary || []).map((g) => g.term).join('|'), scriptDetail ? 'report-detail' : ''),
+        hashKey('s', cacheScope(cfg), text, job.revScript || 0, (job.glossary || []).map((g) => g.term).join('|'), job.output === 'report' ? 'report-detail' : '', keyFingerprint),
         () => writeScript(model, job.understanding, { depth: '学习', glossary: job.glossary || [], detail: scriptDetail }),
       );
       push(`得到 ${job.script.blocks.length} 节讲稿`);
       await saveJob(job);
     } else {
       push('写讲稿（用上次的结果）');
+    }
+
+    // 报告模式：兜底覆盖检查——大部分已被上面的"先抽后写"覆盖；这里只处理仍然漏掉的，局部重写一次。
+    if (job.output === 'report') {
+      try {
+        const info = reportKeyInfo || (await extractKeyInfo(model, reviewSource).catch(() => null));
+        if (info) {
+          const missEnt = missingEntities(info.entities, job.script);
+          const missView = await missingViewpoints(model, info.viewpoints, job.script);
+          if (missEnt.length > 0 || missView.length > 0) {
+            const parts = [];
+            if (missEnt.length) parts.push(`这些具体人物/机构/数字要原样写进正文：${missEnt.slice(0, 10).join('、')}。`);
+            if (missView.length) {
+              parts.push(
+                `这些关键观点被删掉或抽象成空话了，必须把原意讲回来（并标明"${missView[0].who}认为"）：\n` +
+                missView.map((v) => `- （${v.who}）${v.claim}`).join('\n'),
+              );
+            }
+            push(`忠实度兜底：实体缺 ${missEnt.length}、观点缺 ${missView.length}，补写讲稿`);
+            const beforeMiss = missEnt.length + missView.length;
+            const fixDetail = `${REPORT_DETAIL_GUIDE}\n\n【必须补写】上一版正文丢了下述内容，这次务必补回，且不许再抽象成空泛概括：\n${parts.join('\n')}`;
+            const rewritten = await writeScript(model, job.understanding, { depth: '学习', glossary: job.glossary || [], detail: fixDetail });
+            // 重写不一定更好：校验重写版缺失数，没减少就保留原稿（避免"越改越空"）。
+            const afterEnt = missingEntities(info.entities, rewritten).length;
+            const afterView = (await missingViewpoints(model, info.viewpoints, rewritten).catch(() => [])).length;
+            if (afterEnt + afterView < beforeMiss) {
+              job.script = rewritten;
+              job.revScript = (job.revScript || 0) + 1;
+              await saveJob(job);
+              push(`补写后 ${job.script.blocks.length} 节讲稿（缺失 ${beforeMiss}→${afterEnt + afterView}）`);
+            } else {
+              push(`补写没改善（缺失 ${beforeMiss}→${afterEnt + afterView}），保留原讲稿`);
+            }
+          }
+        }
+      } catch {
+        /* 覆盖检查失败不影响生成 */
+      }
     }
 
     if (!job.approved) {
@@ -953,13 +1014,18 @@ async function runJob(job, signal) {
       }
     };
 
-    // 报告模式：图是点缀，不是主体——最多给 5 节配图，其余纯文字（读者主要看字）。
+    // 报告模式：图是点缀。纯文字版(text)完全不配图；其余最多 5 节配图。
     let figureSpots = null;
     if (job.output === 'report') {
       const n = job.script.blocks.length;
-      const maxFigs = Math.min(5, n);
-      const step = n / maxFigs;
-      figureSpots = new Set(Array.from({ length: maxFigs }, (_, k) => Math.min(n - 1, Math.round(k * step))));
+      if (job.reportMode === 'text') {
+        figureSpots = new Set(); // 纯文字：一张图都不画
+        push('纯文字版：跳过所有配图');
+      } else {
+        const maxFigs = Math.min(5, n);
+        const step = n / maxFigs;
+        figureSpots = new Set(Array.from({ length: maxFigs }, (_, k) => Math.min(n - 1, Math.round(k * step))));
+      }
     }
 
     const pending = [];
@@ -993,6 +1059,12 @@ async function runJob(job, signal) {
               }
             }
             if (r.figure && r.figure.type === 'scene' && imgCfg) {
+              // 生图很贵（60-90s/张）：同一节只生一次，重画时复用，不再重复出图。
+              const sceneCache = getSceneCache(job.id);
+              if (sceneCache[i]) {
+                Object.assign(r.figure, sceneCache[i]);
+                return r;
+              }
               try {
                 const meta = await planSceneMetaphor(model, block, { avoid: [...usedMetaphors] });
                 const { dataUri } = await generateImage(imgCfg, meta.prompt, {
@@ -1004,14 +1076,14 @@ async function runJob(job, signal) {
                 // 生图只出画面，中文批注由 SVG 后期叠加，避免错字/错位。
                 const size = parseImageSize(imgCfg.size);
                 const composed = composeScene(dataUri, meta.annotations || [], size);
-                r.figure = {
-                  ...r.figure,
+                const imgFields = {
                   image: dataUri,
                   composedSvg: composed.svg,
                   annotations: meta.annotations || [],
                   metaphor: meta.metaphor || '',
-                  caption: r.figure.caption || meta.subject || '',
                 };
+                r.figure = { ...r.figure, ...imgFields, caption: r.figure.caption || meta.subject || '' };
+                sceneCache[i] = imgFields;
                 if (meta.metaphor) usedMetaphors.add(meta.metaphor);
                 push(`图 ${i + 1} 场景生图完成：${meta.metaphor || meta.subject || ''}（${(meta.annotations || []).length} 条批注由程序叠加）`);
               } catch (err) {
@@ -1128,9 +1200,20 @@ async function runJob(job, signal) {
       done: (job.figures || []).filter(Boolean).length,
       total: job.script.blocks.length,
     };
-    for (let start = 0; start < pending.length; start += 3) {
-      if (job.cancelRequested) throw new Error('已取消');
-      await Promise.all(pending.slice(start, start + 3).map((i) => planOne(i)));
+    // 滑动并发池：始终让最多 3 张图同时在跑，谁先完成就补下一张，不再等整批。
+    const CONCURRENCY = 3;
+    {
+      const queue = pending.slice();
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < queue.length) {
+          if (job.cancelRequested) throw new Error('已取消');
+          const idx = queue[cursor];
+          cursor += 1;
+          await planOne(idx);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, () => worker()));
     }
     if (pending.length === 0) push('图（用上次的结果）');
 
@@ -1189,7 +1272,7 @@ async function runJob(job, signal) {
         path.join(outDir, `report-${job.id}.html`),
         renderReport(doc, {
           title,
-          mode: job.reportMode === 'brief' ? 'brief' : 'standard',
+          mode: ['brief', 'text'].includes(job.reportMode) ? job.reportMode : 'standard',
           platformName: job.source?.platformName || '',
           sourceUrl: job.source?.url || '',
           dek: doc.dek,
@@ -1236,6 +1319,7 @@ async function runJob(job, signal) {
     await saveJob(job);
   } finally {
     runningJobs.delete(job.id);
+    sceneImageCaches.delete(job.id);
   }
 }
 
@@ -1270,7 +1354,7 @@ async function refreshDocs() {
         });
         await writeFile(path.join(outDir, `report-${job.id}.html`), renderReport(doc, {
           title: job.title,
-          mode: job.reportMode === 'brief' ? 'brief' : 'standard',
+          mode: ['brief', 'text'].includes(job.reportMode) ? job.reportMode : 'standard',
           platformName: job.source?.platformName || '',
           sourceUrl: job.source?.url || '',
           dek: doc.dek,
@@ -2094,7 +2178,7 @@ const server = http.createServer(async (req, res) => {
         ...(body.output === 'report'
           ? {
               output: 'report',
-              reportMode: body.reportMode === 'brief' ? 'brief' : 'standard',
+              reportMode: ['brief', 'text'].includes(body.reportMode) ? body.reportMode : 'standard',
               source: body.sourceMeta || null,
               approved: true, // 转写稿已由用户在输入框确认过，报告一键生成、不再停提纲
             }

@@ -2324,7 +2324,7 @@ $('#av-generate').addEventListener('click', async () => {
         text,
         style: $('#figure-style')?.value || 'standard',
         output: 'report',
-        reportMode: $('#av-mode').value === 'brief' ? 'brief' : 'standard',
+        reportMode: ['brief', 'text'].includes($('#av-mode').value) ? $('#av-mode').value : 'standard',
         sourceMeta: avState.sourceMeta,
       }),
     });
@@ -2910,16 +2910,22 @@ function shelfJobItems(data) {
   const jobItems = data.jobs.flatMap((j) => {
     const parentBook = j.bookId ? bookById.get(j.bookId) : null;
     if (j.status === 'done' && j.urls) {
+      const isReport = j.output === 'report';
+      const isTraj = j.output === 'trajectory';
+      const kind = isTraj ? 'trajectory' : isReport ? 'report' : parentBook ? 'chapter' : 'longform';
       return [
         {
           title: j.title || '未命名',
-          url: j.output === 'trajectory' ? j.urls.story : (j.urls.doc || j.urls.study),
-          tag: j.output === 'trajectory' ? '轨迹' : parentBook ? '篇章' : '长文',
-          trajectory: j.output === 'trajectory',
+          url: isTraj ? j.urls.story : (j.urls.doc || j.urls.study),
+          tag: isTraj ? '轨迹' : isReport ? '报告' : parentBook ? '篇章' : '长文',
+          kind,
+          versionKey: String(j.title || '未命名').trim(), // 同标题视为同一作品的不同版本
+          created: j.created || 0,
+          trajectory: isTraj,
           group: parentBook ? `《${parentBook.title}》` : '',
           parentBookId: parentBook?.id || '',
           bookOrder: parentBook?.chapterJobs?.findIndex((c) => c.id === j.id) ?? 999,
-          pages: `${j.sections || j.pages?.study || 0} ${j.output === 'trajectory' ? '站' : '节'}`,
+          pages: `${j.sections || j.pages?.study || 0} ${isTraj ? '站' : '节'}`,
           id: j.id,
           qiniuUrl: j.qiniuUrl || '',
         },
@@ -3035,7 +3041,7 @@ function shelfItemCard(it) {
             <button class="mini" data-resume="${it.id}">继续</button>
           </li>`
     : `<li>
-            <span class="name">${escText(it.title)}${it.group ? `<span class="meta"> · ${escText(it.group)}</span>` : ''}</span>
+            <span class="name">${escText(it.title)}${it.group ? `<span class="meta"> · ${escText(it.group)}</span>` : ''}${(it.versions && it.versions.length > 1) ? `<span class="ver-badge">${it.versions.length} 个版本</span>` : ''}</span>
             <span class="meta">${escText(it.pages)}</span>
             <span class="tag done">${escText(it.tag)}</span>
             ${it.url && safeHref(it.url) ? `<a class="open-work" href="${escText(safeHref(it.url))}" target="_blank" rel="noopener">打开</a>` : ''}
@@ -3045,6 +3051,12 @@ function shelfItemCard(it) {
                 ? shelfActions(it)
                 : ''
             }
+            ${(it.versions && it.versions.length > 1)
+              ? `<details class="ver-list"><summary>历史版本（${it.versions.length - 1}）</summary>${it.versions.slice(1).map((v) => {
+                  const when = v.created ? new Date(v.created).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+                  return `<div class="ver-row"><span>${escText(v.pages || '')}</span><span class="meta">${escText(when)}</span>${v.url && safeHref(v.url) ? `<a class="open-work" href="${escText(safeHref(v.url))}" target="_blank" rel="noopener">打开</a>` : ''}${v.qiniuUrl && safeHref(v.qiniuUrl) ? `<a class="open-work" href="${escText(safeHref(v.qiniuUrl))}" target="_blank" rel="noopener">七牛</a>` : ''}</div>`;
+                }).join('')}</details>`
+              : ''}
           </li>`;
 }
 
@@ -3204,17 +3216,57 @@ async function renderShelf() {
   if (!data) return;
 
   const jobItems = shelfJobItems(data);
-  const items = [...shelfBookItems(data), ...jobItems, ...shelfFileItems(data, jobItems)];
-  const filtered = filterShelfItems(items);
+  const all = [...shelfBookItems(data), ...jobItems, ...shelfFileItems(data, jobItems)];
+  const filtered = filterShelfItems(all);
 
   if (filtered.length === 0) {
     $('#shelf').innerHTML = `<li><span class="hint">${
-      items.length === 0 ? '还没有生成过内容。去「生成」页上传文本，或打开一篇示例长文。' : '没有匹配的长文。'
+      all.length === 0 ? '还没有生成过内容。去「生成」页上传文本，或打开一篇示例长文。' : '没有匹配的长文。'
     }</span></li>`;
     return;
   }
 
-  $('#shelf').innerHTML = filtered.map((it) => shelfItemCard(it)).join('');
+  // 同标题、同类型的已完成作品聚成一组，只展示最新版，其余折叠为历史版本。
+  const groupsByKey = new Map();
+  const sections = [
+    { key: 'report', label: '阅读报告' },
+    { key: 'longform', label: '网页长文' },
+    { key: 'trajectory', label: '长图轨迹' },
+    { key: 'chapter', label: '合集篇章' },
+    { key: 'book', label: '合集与示例' },
+    { key: 'pending', label: '进行中 / 待处理' },
+  ];
+  const buckets = Object.fromEntries(sections.map((s) => [s.key, []]));
+  for (const it of filtered) {
+    const verKey = it.versionKey ? `${it.kind}::${it.versionKey}` : '';
+    if (verKey) {
+      if (!groupsByKey.has(verKey)) groupsByKey.set(verKey, []);
+      groupsByKey.get(verKey).push(it);
+    }
+  }
+  const emitted = new Set();
+  for (const it of filtered) {
+    const verKey = it.versionKey ? `${it.kind}::${it.versionKey}` : '';
+    if (!it.kind) {
+      // 状态类 / 合集 / 示例 / 文件：直接归桶
+      const k = it.book ? 'book' : it.files || it.tag === '示例' || it.tag === '文件' ? 'book' : 'pending';
+      buckets[k].push(it);
+      continue;
+    }
+    if (emitted.has(verKey)) continue; // 同组只出一次（携带所有版本）
+    emitted.add(verKey);
+    const versions = (groupsByKey.get(verKey) || [it]).sort((a, b) => (b.created || 0) - (a.created || 0));
+    buckets[it.kind].push({ ...it, versions });
+  }
+
+  let html = '';
+  for (const sec of sections) {
+    const list = buckets[sec.key];
+    if (!list || list.length === 0) continue;
+    html += `<li class="shelf-group-head"><span>${escText(sec.label)}</span><i>${list.length}</i></li>`;
+    html += list.map((it) => shelfItemCard(it)).join('');
+  }
+  $('#shelf').innerHTML = html;
 
   bindShelfEvents();
 }

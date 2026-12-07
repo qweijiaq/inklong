@@ -411,7 +411,7 @@ html.js .route-node text { opacity: 0; animation: node-in .5s ease calc(var(--no
   display: grid;
   grid-template-columns: minmax(0, 1fr) 76px minmax(0, 1fr);
   align-items: start;
-  margin: 0 0 clamp(60px, 8vw, 108px);
+  margin: 0 0 clamp(30px, 4vw, 56px);
 }
 html.js .traj-stop {
   opacity: 0;
@@ -454,8 +454,8 @@ html.js .traj-stop.is-visible { opacity: 1; transform: none; }
 
 .traj-card {
   position: relative;
-  width: min(100%, 430px);
-  padding: 22px 24px 24px;
+  width: min(100%, 460px);
+  padding: 16px 20px 18px;
   background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: 5px 6px 0 color-mix(in srgb, var(--ink) 6%, transparent);
@@ -506,34 +506,34 @@ html.js .traj-stop:not(.is-visible).right .traj-card { transform: translateX(34p
 
 .traj-card h2 {
   font-family: var(--hand);
-  font-size: clamp(1.55rem, 2.4vw, 2.05rem);
-  line-height: 1.3;
+  font-size: clamp(1.35rem, 2vw, 1.7rem);
+  line-height: 1.25;
   font-weight: 500;
-  margin: 0 0 12px;
+  margin: 0 0 8px;
   text-wrap: balance;
 }
 
 .traj-detail {
   margin: 0;
   color: var(--ink);
-  font-size: 1em;
-  line-height: 1.8;
+  font-size: .97em;
+  line-height: 1.7;
 }
 
 .traj-body {
-  margin-top: 10px;
+  margin-top: 8px;
   color: var(--ink-soft);
-  font-size: .92em;
-  line-height: 1.9;
+  font-size: .9em;
+  line-height: 1.75;
 }
-.traj-body p { margin: 10px 0 0; }
+.traj-body p { margin: 7px 0 0; }
 
 .traj-facts {
-  margin: 18px 0 0;
-  padding: 12px 0 0;
+  margin: 12px 0 0;
+  padding: 10px 0 0;
   border-top: 1px dashed var(--line);
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 .traj-facts div {
   display: grid;

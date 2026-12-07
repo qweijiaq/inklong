@@ -40,7 +40,8 @@ function briefBody(sections) {
 }
 
 export function renderReport(doc, meta = {}) {
-  const mode = meta.mode === 'brief' ? 'brief' : 'standard';
+  const mode = ['brief', 'text'].includes(meta.mode) ? meta.mode : 'standard';
+  const kicker = mode === 'brief' ? '速览报告' : mode === 'text' ? '纯文字报告' : '精读报告';
   const title = meta.title || doc.title || '阅读报告';
   const sections = doc.sections || [];
   const sourceLine = [meta.platformName, meta.sourceUrl].filter(Boolean).join(' · ');
@@ -64,7 +65,7 @@ export function renderReport(doc, meta = {}) {
 <div class="read-progress" aria-hidden="true"><i></i></div>
 <main class="rp">
   <header class="rp-hero">
-    <div class="rp-kicker">${mode === 'brief' ? '速览报告' : '精读报告'}</div>
+    <div class="rp-kicker">${kicker}</div>
     <h1>${esc(title)}</h1>
     ${dek ? `<p class="rp-dek">${esc(dek)}</p>` : ''}
     <div class="rp-meta">
