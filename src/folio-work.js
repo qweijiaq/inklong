@@ -33,6 +33,8 @@ export async function registerFolioWork(cfg, work) {
     title: String(work.title || '').trim() || '未命名作品',
     summary: String(work.summary || '').slice(0, 500),
     sourceURL: work.url,
+    // 分类：频道即大类；标签用下方 inferWorkTags 生成（产出类型/来源/主题词）。
+    tags: inferWorkTags(work),
     coverURL: work.coverUrl || '',
     origin: String(work.origin || '').slice(0, 200),
     dedupeKey: `${work.kind === 'trajectory' ? 'trajectory' : 'report'}:${work.jobId}`,
@@ -73,4 +75,44 @@ export function workSummaryOf(job) {
     job?.trajectory?.summary ||
     ''
   );
+}
+
+/**
+ * 推断作品标签：把「产出类型 / 来源平台 / 主题词 / 作者给的显式标签」合成一组，
+ * 供 folio 的分类与检索用。主题词从标题与主题里提取，不臆造内容。
+ * 返回最多 6 个、去重后的短标签。
+ */
+export function inferWorkTags(work) {
+  const tags = []
+  const push = (t) => {
+    const v = String(t || '').trim().replace(/^#+/, '').slice(0, 16)
+    if (v && !tags.some((x) => x.toLowerCase() === v.toLowerCase())) tags.push(v)
+  }
+
+  // 产出类型
+  if (work.kind === 'trajectory') push('人生轨迹')
+  else if (work.report) push('音视频精读')
+  else push('图解长文')
+
+  // 来源平台（B站 / YouTube / 抖音 / 播客…）作为来源标签，便于按出处归拢。
+  if (work.origin) {
+    const platform = String(work.origin).split(/[·|｜:：/]/)[0].trim()
+    if (platform && platform.length <= 12) push(platform)
+  }
+
+  // 显式标签优先并入（调用方可以传入）。
+  for (const t of work.tags || []) push(t)
+
+  // 主题词：从主题/标题里取一个最像「话题」的片段（取标题前半，遇标点截断）。
+  const topic = String(work.topic || work.title || '').trim()
+  if (topic) {
+    // 先按标点切成短语；短语过长（例如整句标题）再按空格取前两三个词。
+    let head = topic.split(/[：:，,。.、·|｜—-]/)[0].trim()
+    if (head.length > 12) {
+      head = head.split(/\s+/).slice(0, 3).join(' ')
+    }
+    if (head && head.length >= 2) push(head)
+  }
+
+  return tags.slice(0, 6)
 }

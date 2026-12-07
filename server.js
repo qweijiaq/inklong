@@ -1510,10 +1510,14 @@ const server = http.createServer(async (req, res) => {
         if (cfg.folioBaseUrl && cfg.folioToken) {
           folio = await registerFolioWork(cfg, {
             kind: job.output === 'trajectory' ? 'trajectory' : 'webdoc',
+            report: job.output === 'report',
             jobId: job.id,
+            // topic 供 inferWorkTags 提取主题词；title 是给卡片看的标题。
+            topic: job.topic || job.title || '',
             title: job.title || job.trajectory?.title || '未命名作品',
             summary: workSummaryOf(job),
-            origin: job.origin || job.trajectory?.origin || '',
+            // 报告类带来源平台（B站/YouTube…），轨迹类用产出类型当来源。
+            origin: job.source?.platformName || job.origin || job.trajectory?.origin || '',
             url: result.url,
             coverUrl: job.ogImage ? `${new URL(result.url).origin}${new URL(result.url).pathname.replace(/index\.html$/, 'og.png')}` : '',
             publishedAt: job.qiniu.publishedAt,
