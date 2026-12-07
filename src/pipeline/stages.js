@@ -771,22 +771,47 @@ export async function reviewFigureVisual(model, block, dataUri, figureType = '',
   }
 }
 
-// 场景图生图：先逼模型「发明隐喻」（抽象→物理动作→低科技物件→角色动作），再出画面 prompt。
-// 借鉴 ian-xiaohei 的原创隐喻三步法 + 反重复；场景图不做零件堆叠。
-const SCENE_METAPHOR_SYSTEM = `你是给中文长文配「场景插图」的插画导演。目标不是把正文零件摆一摆，而是把这一节的核心判断变成一张有记忆点、怪诞但成立的画面。
+// 场景图生图：先逼模型「发明隐喻」（抽象→物理动作→低科技物件→角色动作），再拼成完整的英文生图 prompt。
+// 借鉴 ian-xiaohei 的原创隐喻三步法 + 固定 IP 角色 + 视觉 DNA + 反问重复；场景图不做零件堆叠。
+const SCENE_METAPHOR_SYSTEM = `你是给中文长文配「场景插图」的插画导演。目标是把这一节的核心判断，变成一个固定IP角色正在做某件荒诞但成立的事的画面。
+固定 IP 角色「噗噗」：一团柔软的浅灰白色云朵/棉絮状小生物，蓬松不规则、边缘像手撕棉花，头顶有一根**向上翘的小呆毛**（卷曲或直立的一小撮），两只很小的黑豆眼，没有明显手脚（软趴趴地飘着或趴在物件上），呆、认真、有点委屈的表情。它必须亲自参与核心动作（用整个身体压/裹/托/顶/堵），不是站旁边装饰。
 步骤（内部完成，不要输出过程）：
-1. 把抽象概念换成一个物理动作：卡住、漏掉、变重、分拣、沉淀、发酵、开门、折叠、拆包、回流、称重、守门、搬运。
-2. 把系统/关系换成一个低科技物件：坏机器、纸箱、抽屉、水管、邮筒、怪表盘、秤、井、梯子、闸门、转盘、黑盒、打孔器、晾衣绳、漏斗。
-3. 让一个角色（小人）承担核心动作：不是站旁边，而是卡在机器里、拉错线、守门、称重、扶梯子、把东西塞进怪装置。
-反重复：优先使用本章还没用过的隐喻；不要复刻常见构图（传送带断点、牵线路径、漏斗分拣、盖章工具箱）。
-画面硬规则：
-- 一条主张一个核心动作，只有一个主角，主体占画面约 40%～60%，留白足够，最多 2 个主要物件。
-- **画面里绝对不能出现任何文字、字母、数字、签名、水印**——中文批注由程序后期叠加，生图 prompt 里必须明确 "no text, no letters, no numbers, no labels, no words"。
-- 所有元素用框、线、简单物件表达；不要照片质感、不要 3D、不要渐变阴影。
-批注规划：为画面配 2～3 条中文短批注（每条 ≤4 字），每条给出它应落在画面的哪个九宫格位置，便于后期精确叠字。anchor 取值：left-top / center-top / right-top / left-mid / center-mid / right-mid / left-bottom / center-bottom / right-bottom。
-只输出 JSON：{"metaphor":"一句话说明这张图表达的怪诞隐喻（≤30字）","subject":"角色在做什么（≤20字）","objects":["物件1","物件2"],"annotations":[{"text":"≤4字","anchor":"left-top"}],"prompt":"给生图模型的英文画面描述：16:9 横版、纯白背景、黑色手绘线稿、大量留白、单一主角单一核心动作、绝对不要任何文字/字母/数字/标签、无阴影渐变、无 PPT 感"}`;
+1. 抽象概念 → 一个物理动作：卡住、漏掉、变重、分拣、沉淀、发酵、开门、折叠、拆包、回流、称重、守门、搬运、拉错线、堵。
+2. 系统/关系 → 一个低科技物件：坏机器、纸箱、抽屉、水管、邮筒、怪表盘、秤、井、梯子、闸门、转盘、黑盒、打孔器、晾衣绳、漏斗。
+3. 噗噗做这个动作：卡在机器里、拉错线、守门、称重、扶梯子、把东西塞进怪装置。
+先选一种**构图结构**（只选一种）：workflow 流程（输入→噗噗/怪机器处理→输出）、system 系统局部、before-after 前后对比、states 角色状态（2-4 个小状态）、metaphor 概念隐喻（一个大怪物件+小量输入+一个输出）、layers 方法分层、route 地图路线、comic 小漫画分镜。
+反重复：本章已用过的隐喻/物件要换新的，不要复刻常见构图（传送带断点、牵线路径、漏斗分拣、盖章工具箱）。
+只输出 JSON：
+{"metaphor":"一句话说明这张图的怪诞隐喻（≤30字）","subject":"噗噗在做什么（≤20字）","structure":"workflow|system|before-after|states|metaphor|layers|route|comic","composition":"具体画面：噗噗在哪、在做什么、主要物件是什么、信息怎么流动（≤60字，中文即可）","objects":["物件1","物件2"],"annotations":[{"text":"≤4字","anchor":"left-top"}]}
+annotations：2~3 条中文短批注，每条标它该落在哪个九宫格：left-top/center-top/right-top/left-mid/center-mid/right-mid/left-bottom/center-bottom/right-bottom。这些字稍后由程序叠加，所以画面里不要让模型写字。`;
 
 const ANCHORS = new Set(['left-top', 'center-top', 'right-top', 'left-mid', 'center-mid', 'right-mid', 'left-bottom', 'center-bottom', 'right-bottom']);
+const STRUCTURE_EN = {
+  workflow: 'a left-to-right workflow: input on the left, the little black creature operating a strange low-tech machine in the middle, output on the right, one orange arrow showing the main flow',
+  system: 'a small system close-up with 3-5 core modules, the little black creature performing one key action inside it',
+  'before-after': 'a before/after split: messy on the left, stable on the right, one orange arrow between them',
+  states: '2-4 small states of the little black creature, each with a short scene, showing a progression',
+  metaphor: 'one big absurd low-tech object as the centerpiece, few inputs, one output, the creature working it',
+  layers: 'stacked layers (not a formal pyramid), the creature hauling or assembling bricks between them',
+  route: 'a winding path with few nodes, the creature pulling a line or walking along it',
+  comic: '2-4 tiny comic panels, each one small action',
+};
+
+// 用固定模板拼英文生图 prompt，保证视觉 DNA 稳定（不靠模型一次写对）。
+function buildScenePrompt(data) {
+  const structure = STRUCTURE_EN[data.structure] || STRUCTURE_EN.metaphor;
+  const objects = (data.objects || []).slice(0, 2).join(' / ');
+  return [
+    'Generate one standalone 16:9 horizontal Chinese article illustration.',
+    'Visual DNA: pure white background; minimalist black hand-drawn line art; slightly wobbly pen lines; lots of empty white space; clean absurd product-sketch feeling. No gradients, no shadows, no paper texture, no complex background, no commercial vector style, no PPT infographic look, no cute mascot poster, no children illustration, no realistic UI, no 3d render.',
+    'Recurring IP character "Pupu": a small fluffy pale-grey cloud / cotton-puff creature, soft irregular hand-torn fuzzy outline, ONE little quirky ahoge cowlick sprouting from the top of its head (a single small curl or upright tuft — always present, this is its signature), two tiny black-dot eyes, no visible limbs (it floats, drapes, presses or wraps with its whole soft body), blank timid-but-serious expression. Keep Pupu visually identical to itself in every image. Pupu MUST take part in the core conceptual action by squashing, wrapping, holding, blocking or lifting with its whole body — not standing beside the diagram. Not black, not a hard solid shape, NOT cute mascot, NOT a children cartoon.',
+    `Core idea: ${data.metaphor || data.subject || ''}.`,
+    `Composition (${data.structure || 'metaphor'}): ${structure}. ${data.composition || ''}`,
+    objects ? `Main objects (use at most 2): ${objects}.` : '',
+    'Color use: black for line art; Pupu is a soft pale-grey/off-white fluffy blob (distinct from the black line art, with a faint outline so it reads on white); orange for the main flow / path / arrows only; red only for key warnings / problems / results; blue only for secondary notes or feedback.',
+    'Constraints: one image explains only ONE core structure; keep the subject around 40%-60% of canvas; preserve at least 35% blank white space; at most 2 main objects; DO NOT draw any text, letters, numbers, labels, captions, title, signature or watermark (Chinese annotations are added later by software); do not write a structure name on the image; do not make it a formal diagram, course slide or dense explainer; invent a fresh metaphor, clear but not instructional, interesting but not childish, strange but clean.',
+  ].filter(Boolean).join('\n');
+}
 
 export async function planSceneMetaphor(model, block, { avoid = [] } = {}) {
   const raw = await model.complete({
@@ -797,8 +822,9 @@ export async function planSceneMetaphor(model, block, { avoid = [] } = {}) {
     attempts: 2,
   });
   const data = parseJSON(raw);
-  const prompt = text(data?.prompt, 700);
-  if (!prompt) throw new Error('场景隐喻没有产出画面描述');
+  const metaphor = text(data?.metaphor, 60);
+  const subject = text(data?.subject, 40);
+  if (!metaphor && !subject && !data?.composition) throw new Error('场景隐喻没有产出画面描述');
   const annotations = list(data?.annotations, 3)
     .map((a) => ({
       text: text(a?.text, 8),
@@ -806,10 +832,17 @@ export async function planSceneMetaphor(model, block, { avoid = [] } = {}) {
     }))
     .filter((a) => a.text);
   return {
-    metaphor: text(data?.metaphor, 60),
-    subject: text(data?.subject, 40),
-    objects: list(data?.objects, 3).map((x) => text(x, 24)).filter(Boolean),
+    metaphor,
+    subject,
+    objects: list(data?.objects, 4).map((x) => text(x, 24)).filter(Boolean),
     annotations,
-    prompt,
+    prompt: buildScenePrompt({
+      ...data,
+      metaphor,
+      subject,
+      objects: list(data?.objects, 4).map((x) => text(x, 24)).filter(Boolean),
+      composition: text(data?.composition, 160),
+      structure: STRUCTURE_EN[data?.structure] ? data.structure : 'metaphor',
+    }),
   };
 }

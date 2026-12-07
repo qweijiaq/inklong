@@ -74,9 +74,13 @@ export function composeDocument({
       ? `可能讲错：${c.note || '原文可能不支持这一说法'}`
       : `原文未直接支持：${c.note || '这一说法在原文里找不到依据'}`;
 
+  let figSeq = 0; // 图号按「实际出图的节」流水计数，没图的节不占号
   blocks.forEach((block, i) => {
     let fig = safeFigure(figures[i], warnings);
-    if (fig) fig = { ...fig, no: String(i + 1) };
+    if (fig) {
+      figSeq += 1;
+      fig = { ...fig, no: String(figSeq) };
+    }
     const examples = (block.examples && block.examples.length > 0
       ? block.examples
       : [block.analogy || block.prose?.[1] || '']
