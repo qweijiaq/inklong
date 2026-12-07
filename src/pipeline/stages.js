@@ -133,16 +133,23 @@ export async function buildGlossary(model, understanding) {
   }
 }
 
-export async function writeScript(model, understanding, { depth = '通勤', glossary = [] } = {}) {
+export async function writeScript(model, understanding, { depth = '通勤', glossary = [], detail = '' } = {}) {
   const raw = await model.complete({
     stage: 'script',
     system: SCRIPT_SYSTEM,
-    prompt: `深度：${depth}\n\n术语表（必须沿用这些说法）：\n${
+    prompt: `深度：${depth}\n${detail ? `\n${detail}\n` : ''}\n术语表（必须沿用这些说法）：\n${
       glossary.length ? glossary.map((g) => `${g.term}：${g.meaning}`).join('\n') : '（暂无）'
     }\n\n理解档案：\n${JSON.stringify(understanding, null, 2)}`,
   });
   return assertShape('script', parseJSON(raw));
 }
+
+// 深度报告用：正文要能独立读懂，读者可能没看过视频，不能只给一句结论。
+export const REPORT_DETAIL_GUIDE = `这是给「没看过原材料的人」读的深度报告，不是视频摘要。要求：
+- 每节 prose 写 3-5 段，先把背景、人物、时间、数字、条件和来龙去脉交代清楚，再给判断；读者不看原视频也能完全读懂这一节在讲什么。
+- 关键事实（年份、数字、人名、机构、地点）必须写进正文，不要用"据称""相关人士"含糊带过；原材料没有的不要编。
+- 比喻和例子是帮助理解的补充，放在正文段落里自然带出，不要喧宾夺主。
+- 结论前要有推理过程，让读者看到"为什么"，而不只是"是什么"。`;
 
 export async function condenseScript(model, script) {
   const raw = await model.complete({

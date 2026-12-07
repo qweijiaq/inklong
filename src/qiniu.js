@@ -103,19 +103,21 @@ export async function testQiniu(raw) {
 export async function publishWebdoc({ job, cfg, outDir }) {
   const q = normalizeQiniu(cfg);
   if (!qiniuReady(q)) throw new Error('七牛配置不完整：需要 AccessKey、SecretKey、bucket 和公开域名');
-  const htmlName = `generated-${job.id}-study.html`;
+  const isReport = job.output === 'report';
+  const htmlName = isReport ? `report-${job.id}.html` : `generated-${job.id}-study.html`;
   const htmlPath = path.join(outDir, htmlName);
   try {
     await stat(htmlPath);
   } catch {
-    throw new Error('还没有生成好的长文页面');
+    throw new Error(isReport ? '这篇报告还没生成好' : '还没有生成好的长文页面');
   }
 
   const mac = new qiniu.auth.digest.Mac(q.accessKey, q.secretKey);
   const zone = await zoneFor(q.accessKey, q.bucket);
   const base = publicBase(q.domain);
-  const dir = `${q.prefix}/webdoc-${job.id}`;
+  const dir = `${q.prefix}/${isReport ? 'report' : 'webdoc'}-${job.id}`;
   const indexUrl = `${base}/${dir}/index.html`;
+  const cssName = isReport ? 'report.css' : 'webdoc.css';
 
   // 插图是内联 SVG，只需外链 webdoc.css 与字体；OG 若存在则改写为站内地址。
   let html = await readFile(htmlPath, 'utf8');
@@ -139,8 +141,8 @@ export async function publishWebdoc({ job, cfg, outDir }) {
     const uploaded = [];
     await putFile({ mac, zone, bucket: q.bucket, key: `${dir}/index.html`, filePath: tempHtml, mimeType: 'text/html; charset=utf-8' });
     uploaded.push(`${dir}/index.html`);
-    await putFile({ mac, zone, bucket: q.bucket, key: `${dir}/webdoc.css`, filePath: path.join(outDir, 'webdoc.css'), mimeType: 'text/css; charset=utf-8' });
-    uploaded.push(`${dir}/webdoc.css`);
+    await putFile({ mac, zone, bucket: q.bucket, key: `${dir}/${cssName}`, filePath: path.join(outDir, cssName), mimeType: 'text/css; charset=utf-8' });
+    uploaded.push(`${dir}/${cssName}`);
     await putFile({ mac, zone, bucket: q.bucket, key: `${dir}/LXGWWenKai-subset.woff2`, filePath: path.join(outDir, 'LXGWWenKai-subset.woff2'), mimeType: 'font/woff2' });
     uploaded.push(`${dir}/LXGWWenKai-subset.woff2`);
     if (hasOg) {
@@ -150,7 +152,7 @@ export async function publishWebdoc({ job, cfg, outDir }) {
     let purged = false;
     try {
       const cdn = new qiniu.cdn.CdnManager(mac);
-      const urls = [indexUrl, `${base}/${dir}/webdoc.css`, `${base}/${dir}/LXGWWenKai-subset.woff2`, ...(hasOg ? [`${base}/${dir}/og.png`] : [])];
+      const urls = [indexUrl, `${base}/${dir}/${cssName}`, `${base}/${dir}/LXGWWenKai-subset.woff2`, ...(hasOg ? [`${base}/${dir}/og.png`] : [])];
       purged = await new Promise((resolve) => cdn.refreshUrls(urls, (err) => resolve(!err)));
     } catch {}
     return { url: indexUrl, keys: uploaded, bucket: q.bucket, prefix: q.prefix, purged };

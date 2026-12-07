@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { PROVIDERS, findProvider } from './src/models.js';
 import { loadConfig, saveConfig, resolveModelConfig, publicConfig, dataDir, configFile } from './src/config.js';
 import { createModel, ping } from './src/llm.js';
-import { comprehend, writeScript, planFigure, critiqueFigure, reviewBook, verifyClaims, buildGlossary, mergeGlossary, researchTopic, planTopicOutline, planTrajectory, verifyTrajectory, reviewFigureVisual, planSceneMetaphor } from './src/pipeline/stages.js';
+import { comprehend, writeScript, planFigure, critiqueFigure, reviewBook, verifyClaims, buildGlossary, mergeGlossary, researchTopic, planTopicOutline, planTrajectory, verifyTrajectory, reviewFigureVisual, planSceneMetaphor, REPORT_DETAIL_GUIDE } from './src/pipeline/stages.js';
 import { generateImage } from './src/imagegen.js';
 import { composeScene } from './src/scene-compose.js';
 import { buildMarkdownBundle } from './src/markdown.js';
@@ -918,9 +918,10 @@ async function runJob(job, signal) {
     if (!job.script) {
       job.stage = '写讲稿';
       push('写讲稿（学习版）');
+      const scriptDetail = job.output === 'report' ? REPORT_DETAIL_GUIDE : '';
       job.script = await cached(
-        hashKey('s', cacheScope(cfg), text, job.revScript || 0, (job.glossary || []).map((g) => g.term).join('|')),
-        () => writeScript(model, job.understanding, { depth: '学习', glossary: job.glossary || [] }),
+        hashKey('s', cacheScope(cfg), text, job.revScript || 0, (job.glossary || []).map((g) => g.term).join('|'), scriptDetail ? 'report-detail' : ''),
+        () => writeScript(model, job.understanding, { depth: '学习', glossary: job.glossary || [], detail: scriptDetail }),
       );
       push(`得到 ${job.script.blocks.length} 节讲稿`);
       await saveJob(job);
@@ -952,8 +953,18 @@ async function runJob(job, signal) {
       }
     };
 
+    // 报告模式：图是点缀，不是主体——最多给 5 节配图，其余纯文字（读者主要看字）。
+    let figureSpots = null;
+    if (job.output === 'report') {
+      const n = job.script.blocks.length;
+      const maxFigs = Math.min(5, n);
+      const step = n / maxFigs;
+      figureSpots = new Set(Array.from({ length: maxFigs }, (_, k) => Math.min(n - 1, Math.round(k * step))));
+    }
+
     const pending = [];
     for (let i = 0; i < job.script.blocks.length; i += 1) {
+      if (figureSpots && !figureSpots.has(i)) { job.figures[i] = null; continue; } // 报告模式未选中的节不配图
       if (job.figures[i] && renderable(job.figures[i])) continue;
       if (job.figures[i]) {
         push(`图 ${i + 1} 渲染不合格，重新画`);

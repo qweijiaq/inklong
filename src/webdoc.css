@@ -365,7 +365,7 @@ body {
 .doc-text-col p { margin: 0 0 1.05em; }
 .doc-text-col p:last-child { margin-bottom: 0; }
 
-.doc-figure { margin: 0 auto; max-width: 720px; }
+.doc-figure { margin: 0 auto; max-width: 640px; }
 .doc-figure-photo { max-width: 620px; }
 .doc-figure-frame {
   /* 图底永远贴浅纸面（--figure-frame-bg 在深色表里翻成 #f2efe6），

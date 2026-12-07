@@ -80,16 +80,20 @@ export async function fetchFromUrl(rawUrl, workDir) {
   const platform = detectPlatform(rawUrl);
   await mkdir(workDir, { recursive: true });
   const name = PLATFORM_NAME[platform];
+  let title = '';
 
-  // 1) 字幕优先
+  // 1) 字幕优先（顺带打印标题）
   try {
-    await run(YTDLP, [
+    const { stdout } = await run(YTDLP, [
       ...YT_BASE,
       '--skip-download', '--write-subs', '--write-auto-subs',
       '--sub-langs', 'zh.*,en.*,zh-Hans,zh-CN', '--sub-format', 'vtt',
       '--no-playlist', '-o', path.join(workDir, 'sub.%(ext)s'),
+      '--print', '%(title)s',
       rawUrl,
     ], { timeout: 3 * 60 * 1000, maxBuffer: 1024 * 1024 * 16 });
+    const t = String(stdout || '').trim().split('\n').filter(Boolean).pop();
+    if (t) title = t;
   } catch (err) {
     const msg = String(err.stderr || err.message || '');
     if (/login|sign in|cookie|blocked|403|private|members-only|需要确认|请求过于频繁/i.test(msg)) {
@@ -98,7 +102,6 @@ export async function fetchFromUrl(rawUrl, workDir) {
   }
 
   // 收集字幕文件
-  let title = '';
   try {
     const files = (await readdir(workDir)).filter((f) => /^sub\..+\.vtt$/i.test(f) || /^sub\.vtt$/i.test(f));
     if (files.length) {

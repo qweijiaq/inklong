@@ -2890,7 +2890,7 @@ function shelfActions(it) {
     ? [`<button class="mini" data-publish-qiniu="${id}">发布到七牛</button>`]
     : it.book
       ? [`<button class="mini" data-publish-folio="${id}">发布到 folio</button>`]
-      : [];
+      : [`<button class="mini" data-publish-qiniu="${id}">发布到七牛</button>`]; // 单篇长文 / 报告都支持七牛
   const del = it.book
     ? `<button class="mini danger" data-del-book="${id}">删除合集</button>`
     : `<button class="mini danger" data-del-job="${id}">删除</button>`;
