@@ -1,5 +1,6 @@
 import { renderIcon } from './icons.js';
 import { folioDark, trajectoryTheme, trajectoryThemeNames } from './theme.js';
+import { layoutRoute, layoutRelations } from './trajectory-figure-layout.js';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -57,8 +58,8 @@ function routeMap(stops, range) {
     return `<g class="route-node${last ? ' is-last' : ''}" style="--i:${i}">
       <circle cx="${p.x}" cy="${p.y}" r="7" fill="var(--paper)" stroke="var(--accent)" stroke-width="2.4"/>
       <circle cx="${p.x}" cy="${p.y}" r="2.4" fill="var(--accent)"/>
-      <text x="${p.x}" y="${p.y - 17}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="11" letter-spacing=".06em" fill="var(--accent)">${esc(date)}</text>
-      <text x="${p.x}" y="${p.y + 28}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="13" fill="var(--ink)">${esc(label)}</text>
+      <text x="${p.x}" y="${p.y - 20}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="11" letter-spacing=".06em" fill="var(--accent)">${esc(date)}</text>
+      <text x="${p.x}" y="${p.y + 31}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="13" fill="var(--ink)">${esc(label)}</text>
     </g>`;
   }).join('');
 
@@ -120,28 +121,10 @@ function excerptBlock(ex) {
 }
 
 function routeFigure(fig) {
-  const W = 1000;
-  const H = 280;
-  const padX = 60;
-  const padY = 34;
-  const unique = new Set(fig.points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`));
-  const xs = fig.points.map((p) => p.x);
-  const ys = fig.points.map((p) => p.y);
-  const spreadX = Math.max(...xs) - Math.min(...xs);
-  const spreadY = Math.max(...ys) - Math.min(...ys);
-  const clustered = unique.size <= 1 || unique.size / fig.points.length < 0.7 || (spreadX < 8 && spreadY < 8);
-  const pts = fig.points.map((p, i) => {
-    const x = clustered ? 8 + (84 * i) / Math.max(1, fig.points.length - 1) : p.x;
-    const y = clustered ? 50 + (i % 2 === 0 ? -16 : 16) : p.y;
-    return {
-      ...p,
-      x,
-      y,
-      cx: padX + ((W - padX * 2) * x) / 100,
-      cy: padY + ((H - padY * 2) * y) / 100,
-    };
-  });
+  const layout = layoutRoute(fig);
+  const { width: W, height: H, nodes: pts } = layout;
   let d = `M${pts[0].cx},${pts[0].cy}`;
+  const segs = [];
   for (let i = 0; i < pts.length - 1; i += 1) {
     const p0 = pts[i - 1] || pts[i];
     const p1 = pts[i];
@@ -152,17 +135,34 @@ function routeFigure(fig) {
     const c2x = p2.cx - (p3.cx - p1.cx) / 6;
     const c2y = p2.cy - (p3.cy - p1.cy) / 6;
     d += ` C${c1x},${c1y} ${c2x},${c2y} ${p2.cx},${p2.cy}`;
+    // 记下这一段的三次贝塞尔，给箭头在曲线上取点用
+    segs.push({ x0: p1.cx, y0: p1.cy, x1: c1x, y1: c1y, x2: c2x, y2: c2y, x3: p2.cx, y3: p2.cy });
   }
-  const nodes = pts.map((p) => `<g>
+  const dots = pts.map((p) => `<g>
     <circle cx="${p.cx}" cy="${p.cy}" r="5.5" fill="var(--paper)" stroke="var(--accent)" stroke-width="2"/>
     <circle cx="${p.cx}" cy="${p.cy}" r="2" fill="var(--accent)"/>
-    ${p.year ? `<text x="${p.cx}" y="${p.cy - 15}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="10" letter-spacing=".06em" fill="var(--accent)">${esc(p.year)}</text>` : ''}
-    <text x="${p.cx}" y="${p.cy + 23}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="13" fill="var(--ink)">${esc(p.name)}</text>
-    ${p.note ? `<text x="${p.cx}" y="${p.cy + 39}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="10" fill="var(--ink-faint)">${esc(p.note)}</text>` : ''}
   </g>`).join('');
+  // 箭头沿曲线本身摆放：取 t=0.5 的点与切线，确保落在虚线上、朝向正确
+  const arrows = segs.map((s) => {
+    const t = 0.42;
+    const u = 1 - t;
+    const bx = u * u * u * s.x0 + 3 * u * u * t * s.x1 + 3 * u * t * t * s.x2 + t * t * t * s.x3;
+    const by = u * u * u * s.y0 + 3 * u * u * t * s.y1 + 3 * u * t * t * s.y2 + t * t * t * s.y3;
+    const tx = 3 * u * u * (s.x1 - s.x0) + 6 * u * t * (s.x2 - s.x1) + 3 * t * t * (s.x3 - s.x2);
+    const ty = 3 * u * u * (s.y1 - s.y0) + 6 * u * t * (s.y2 - s.y1) + 3 * t * t * (s.y3 - s.y2);
+    const ang = Math.atan2(ty, tx) * 180 / Math.PI;
+    return `<path d="M-5,-4 L2,0 L-5,4" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity=".85" transform="translate(${bx},${by}) rotate(${ang})"/>`;
+  }).join('');
+  const labels = layout.texts.map((t) => {
+    const fill = t.role === 'year' ? 'var(--accent)' : 'var(--ink)';
+    const weight = t.role === 'year' ? '' : ' font-weight="500"';
+    return `<text x="${t.x}" y="${t.y}" font-family="PingFang SC, sans-serif" font-size="${t.size}"${weight} fill="${fill}" letter-spacing="${t.role === 'year' ? '.06em' : '0'}">${esc(t.content)}</text>`;
+  }).join('');
   return `<svg class="traj-route" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(fig.title)}">
     <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="4 8" opacity=".7"/>
-    ${nodes}
+    ${arrows}
+    ${dots}
+    ${labels}
   </svg>`;
 }
 
@@ -191,43 +191,41 @@ function sequenceFigure(fig) {
 }
 
 function relationsFigure(fig) {
-  const W = 1000;
-  const H = 320;
-  const padX = 50;
-  const padY = 45;
-  const nodes = fig.nodes.map((n) => ({
-    ...n,
-    cx: padX + ((W - padX * 2) * n.x) / 100,
-    cy: padY + ((H - padY * 2) * n.y) / 100,
-  }));
-  const byName = new Map(nodes.map((n) => [n.name, n]));
-  const edges = fig.edges
-    .filter((e) => byName.has(e.from) && byName.has(e.to))
-    .map((e) => ({ ...e, a: byName.get(e.from), b: byName.get(e.to) }));
+  const layout = layoutRelations(fig);
+  const { width: W, height: H } = layout;
+  const byName = new Map(layout.nodes.map((n) => [n.name, n]));
+  const edges = layout.edges.map((e) => ({ ...e, a: byName.get(e.from), b: byName.get(e.to) }));
 
   const lines = edges.map((e) => {
     const dx = e.b.cx - e.a.cx;
     const dy = e.b.cy - e.a.cy;
     const len = Math.hypot(dx, dy) || 1;
-    const t = 0.65;
-    const lx = e.a.cx + dx * t - (dy / len) * 14;
-    const ly = e.a.cy + dy * t + (dx / len) * 14;
+    const t = 0.5;
+    const lx = e.a.cx + dx * t - (dy / len) * 12;
+    const ly = e.a.cy + dy * t + (dx / len) * 12;
+    // 边标签限长，避免长句被连线压住
+    const label = e.label ? clip(e.label, 8) : '';
     return `<g>
       <line x1="${e.a.cx}" y1="${e.a.cy}" x2="${e.b.cx}" y2="${e.b.cy}" stroke="var(--line-strong)" stroke-width="1.2" opacity=".85"/>
-      ${e.label ? `<text x="${lx}" y="${ly}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="10" fill="var(--ink-faint)" stroke="var(--surface)" stroke-width="6" paint-order="stroke">${esc(e.label)}</text>` : ''}
+      ${label ? `<text x="${lx}" y="${ly}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="10" fill="var(--ink-faint)" stroke="var(--surface)" stroke-width="6" paint-order="stroke">${esc(label)}</text>` : ''}
     </g>`;
   }).join('');
 
-  const nodeMarkup = nodes.map((n) => `<g>
+  const dots = layout.nodes.map((n) => `<g>
     <circle cx="${n.cx}" cy="${n.cy}" r="6.5" fill="var(--paper)" stroke="var(--accent)" stroke-width="2"/>
     <circle cx="${n.cx}" cy="${n.cy}" r="2.2" fill="var(--accent)"/>
-    <text x="${n.cx}" y="${n.cy + 23}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="13" fill="var(--ink)">${esc(n.name)}</text>
-    ${n.note ? `<text x="${n.cx}" y="${n.cy + 39}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="10" fill="var(--ink-faint)">${esc(n.note)}</text>` : ''}
   </g>`).join('');
+
+  const labels = layout.texts.map((t) => {
+    const fill = t.role === 'note' ? 'var(--ink-faint)' : 'var(--ink)';
+    const weight = t.role === 'note' ? '' : ' font-weight="500"';
+    return `<text x="${t.x}" y="${t.y}" font-family="PingFang SC, sans-serif" font-size="${t.size}"${weight} fill="${fill}">${esc(t.content)}</text>`;
+  }).join('');
 
   return `<svg class="traj-relations" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(fig.title)}">
     ${lines}
-    ${nodeMarkup}
+    ${dots}
+    ${labels}
   </svg>`;
 }
 
@@ -313,6 +311,13 @@ function stopBlock(stop, index, total, { allowCode = false } = {}) {
       ${stop.check ? `<div class="traj-issue"><b>待核实</b>${esc(stop.check)}</div>` : ''}
     </article>
   </section>`;
+}
+
+export function renderTrajectoryFigureSvg(fig) {
+  if (!fig) return '';
+  if (fig.type === 'route') return routeFigure(fig);
+  if (fig.type === 'relations') return relationsFigure(fig);
+  return '';
 }
 
 export function renderTrajectory(data, meta = {}) {

@@ -63,8 +63,9 @@ const compare = (label, actual, vars) => {
 compare('theme.js light', folio, light);
 compare('theme.js dark', folioDark, dark || light);
 
-// 本项目的两份 CSS 也不能和 theme.js 漂移。
-for (const file of ['src/print.css', 'src/webdoc.css', 'web/style.css']) {
+// 输出页的两份 CSS 不能和 theme.js 漂移。工作台（web/app.css）已独立成一套令牌
+// （纯白 + 陶土橙，对齐报告页与插图），不再跟随 folio，不在这里校验。
+for (const file of ['src/print.css', 'src/webdoc.css']) {
   const text = await readFile(path.join(root, file), 'utf8');
   compare(`${file} :root`, folio, readBlock(text, ':root'));
   const ownDark = readBlock(text, 'html[data-theme="dark"]');

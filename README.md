@@ -1,4 +1,4 @@
-# 图解长文编译器
+# 墨卷
 
 把一个主题或一本书变成可发布的网页长文：文字重讲一遍，关系画成图，全程一套视觉语言。没有页、没有分页，直接滚动阅读。
 
@@ -156,6 +156,19 @@ node scripts/sample-trajectory.js
 - bucket 需要公开读，并绑定一个可用的 CDN 域名；否则链接会 401/404
 - 更新内容后程序会尝试刷新 CDN；如果控制台仍有旧缓存，在七牛后台手动刷新
 - 轨迹页和网页长文都支持发布：长文插图是内联 SVG，只上传 HTML + CSS + 字体（+OG）即可，链接形如 `https://你的域名/webdoc-<jobId>/index.html`
+- 配好 Folio 地址和 token 后，发布到七牛会顺带把作品卡登记进 folio 作品墙（人物轨迹进「轨迹」频道）
+
+## 每日自动出一篇人生轨迹
+
+`scripts/daily-trajectory.js` 会从 `content/trajectory-topics.js` 的主题池里挑一位还没做过的名人，自动完成「调研 → 轨迹 → 补图解 → 发布七牛 → 登记 folio」。
+
+- 手动跑：`npm run daily:trajectory`
+- 只看会选谁、不生成：`npm run daily:trajectory:dry`
+- 指定人物：`node scripts/daily-trajectory.js --topic=辛弃疾`
+- 需要工作台服务在跑（默认 `http://127.0.0.1:8789`，可用 `WORKBENCH_URL` 覆盖）
+- 日志：`.data/daily-trajectory.log`
+- 标签由 `src/folio-work.js` 的「名人档案表」按人名直接给出 国籍 / 朝代 / 归属；表里没有的人回退到年份/正文推断
+- 定时（macOS launchd）：`~/Library/LaunchAgents/com.weijia.illustrated-book.daily-trajectory.plist`，每天 11:00 触发，睡眠错过会在开机后补跑。停用：`launchctl bootout gui/$(id -u)/com.weijia.illustrated-book.daily-trajectory`
 
 ## 工作台与发布
 

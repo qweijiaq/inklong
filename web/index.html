@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>图解长文 · 把复杂的事做成一条线</title>
-<link rel="stylesheet" href="/web/style.css">
-<link rel="stylesheet" href="/web/redesign.css">
+<title>墨卷</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f4f9e'/%3E%3Ctext x='32' y='45' font-size='36' text-anchor='middle' fill='%23fbfaf5' font-family='Kaiti SC, serif'%3E墨%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/web/app.css">
 </head>
 <body>
 <header class="top">
   <a class="brand" href="#make" data-go="make">
-    <span class="logo">图</span>
-    <span class="brand-text"><strong>图解长文</strong><small>把复杂的事，做成一条线</small></span>
+    <span class="logo">墨</span>
+    <span class="brand-text"><strong>墨卷</strong></span>
   </a>
   <nav class="tabs" aria-label="主导航" role="tablist">
     <button class="tab active" data-tab="make" type="button" role="tab" aria-selected="true" aria-controls="tab-make">创作</button>
@@ -22,37 +22,27 @@
 
 <main>
   <section class="panel active" id="tab-make" role="tabpanel" aria-label="创作">
-    <div class="hero">
-      <span class="eyebrow">图解长文工作台</span>
-      <h1>一个人，一件事，<br><em>做成一条能读完的线。</em></h1>
-      <p>选一个入口。资料、提纲、图解和网页长文，工作台会一步步带你走完。</p>
-    </div>
-
     <div class="mode-grid" role="group" aria-label="选择成品类型">
-      <button class="mode-card active" data-mode="trajectory" type="button">
+      <button class="mode-card active" data-mode="trajectory" type="button" aria-pressed="true">
         <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M10 16 C22 8 26 28 36 24 C48 19 46 42 56 46" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 6"/><circle cx="10" cy="16" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="36" cy="24" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="56" cy="46" r="4" fill="none" stroke="currentColor" stroke-width="2"/></svg></span>
-        <span class="mode-num">01</span>
         <strong>一条线</strong>
         <p>人物、事件、技术演进。按内容决定站数，最多 30 站。</p>
         <span class="mode-meta">长图轨迹 · 图解 + 引文</span>
       </button>
-      <button class="mode-card" data-mode="longform" type="button">
+      <button class="mode-card" data-mode="longform" type="button" aria-pressed="false">
         <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 64 64"><rect x="12" y="8" width="40" height="48" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M21 20h22M21 28h22M21 36h14M21 44h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
-        <span class="mode-num">02</span>
         <strong>一篇长文</strong>
         <p>分节阅读，带插图和注释。适合教程与拆书。</p>
         <span class="mode-meta">网页长文 · 6–20 节</span>
       </button>
-      <button class="mode-card" data-mode="text" type="button">
+      <button class="mode-card" data-mode="text" type="button" aria-pressed="false">
         <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M32 44V12M22 22l10-10 10 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 40v10a2 2 0 0 0 2 2h32a2 2 0 0 0 2-2V40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
-        <span class="mode-num">03</span>
         <strong>从文本开始</strong>
         <p>上传 PDF / EPUB / TXT，再拆篇配图。</p>
         <span class="mode-meta">文本 / 文件 · 多篇合集</span>
       </button>
-      <button class="mode-card" data-mode="av" type="button">
+      <button class="mode-card" data-mode="av" type="button" aria-pressed="false">
         <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 64 64"><rect x="8" y="16" width="34" height="32" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M42 26l14-8v28l-14-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="25" cy="32" r="5" fill="none" stroke="currentColor" stroke-width="2"/></svg></span>
-        <span class="mode-num">04</span>
         <strong>音视频</strong>
         <p>上传音视频或贴视频链接，转写后做精读报告。</p>
         <span class="mode-meta">转写 · 精读 / 速览报告</span>
@@ -78,21 +68,17 @@
 
       <div id="src-topic">
         <div class="field-group">
-          <div class="group-head"><span>01</span><div><h3>主题</h3><p>一个人、一个事件，或一个技术概念。</p></div></div>
+          <div class="group-head"><span>01</span><div><h3>主题</h3><p>一个人、一件事，或一个概念。其余交给 AI。</p></div></div>
           <label class="sr-only" for="topic">主题</label>
           <input id="topic" class="ui-input" placeholder="例如：苏轼：一蓑烟雨任平生 / HTTP/2：一次请求的旅程" />
+        </div>
+
+        <details class="advanced-opts" id="topic-advanced">
+          <summary>高级选项 <span>角度、资料、读者、篇幅、主题色（都可留默认）</span></summary>
           <label for="topic-angle">想讲的角度（可空）</label>
-          <textarea id="topic-angle" class="ui-input" rows="3" placeholder="例如：重点讲黄州五年；面向非技术读者，少讲协议细节"></textarea>
-        </div>
-
-        <div class="field-group">
-          <div class="group-head"><span>02</span><div><h3>资料</h3><p>可跳过。有可靠原文时，事实会更稳。</p></div></div>
-          <label for="topic-source">参考资料（可选）</label>
-          <textarea id="topic-source" class="ui-input" rows="5" placeholder="粘贴原文、书目摘录或公开链接。留空也可以，但会在页尾标注不确定点。"></textarea>
-        </div>
-
-        <div class="field-group">
-          <div class="group-head"><span>03</span><div><h3>设置</h3><p>默认值可以直接用。</p></div></div>
+          <textarea id="topic-angle" class="ui-input" rows="2" placeholder="例如：重点讲黄州五年；面向非技术读者，少讲协议细节"></textarea>
+          <label for="topic-source">参考资料（可空，留空则用 AI 公开知识并标注不确定处）</label>
+          <textarea id="topic-source" class="ui-input" rows="4" placeholder="粘贴原文、书目摘录或公开链接。"></textarea>
           <div class="fields-3">
             <div class="field" id="field-audience">
               <label for="topic-audience">目标读者</label>
@@ -122,14 +108,12 @@
               </select>
             </div>
           </div>
-        </div>
+        </details>
       </div>
 
       <div id="src-text" hidden>
         <div class="field-group">
           <div class="group-head"><span>01</span><div><h3>文本</h3><p>至少 50 字；支持整篇粘贴或上传文件。</p></div></div>
-          <label for="title">标题</label>
-          <input id="title" class="ui-input" placeholder="例如：React Fiber 的原理" />
           <label for="text">正文</label>
           <textarea id="text" class="ui-input" rows="10" placeholder="把一篇文章贴进来，或者选择一个 .txt / .pdf / .epub 文件"></textarea>
           <div class="row file-row">
@@ -137,6 +121,9 @@
             <button id="file-btn" class="ghost" type="button">上传文本</button>
             <span class="hint" id="file-name">还没有选择文件</span>
           </div>
+          <p class="hint">支持 .txt / .md 直接读取；.pdf / .epub 上传后按篇拆分。</p>
+          <label for="title">标题（可空，AI 会自己拟）</label>
+          <input id="title" class="ui-input" placeholder="留空则由 AI 根据正文拟标题" />
         </div>
 
         <div class="field-group" id="chapter-box" hidden>
@@ -151,62 +138,73 @@
 
       <div id="src-av" hidden>
         <div class="field-group">
-          <div class="group-head"><span>01</span><div><h3>音视频来源</h3><p>上传本地音视频，或粘贴 B站 / YouTube / 抖音 / 小红书视频链接。</p></div></div>
+          <div class="group-head"><span>01</span><div><h3>音视频来源</h3><p>贴链接或拖文件，点一次「生成报告」即可，转写交给 AI。</p></div></div>
           <label for="av-url">视频链接（可选）</label>
-          <input id="av-url" class="ui-input" placeholder="https://www.bilibili.com/video/BV... 或 YouTube / 抖音 / 小红书分享链接" />
-          <div class="row file-row" style="margin-top:8px">
+          <input id="av-url" class="ui-input" placeholder="B站 / YouTube / 抖音 / 小红书 链接" />
+          <div class="dropzone" id="av-dropzone" tabindex="0" role="button" aria-label="上传音视频文件">
             <input type="file" id="av-file" accept="audio/*,video/*,.mp3,.m4a,.wav,.mp4,.mov,.webm,.flac,.aac" hidden />
-            <button id="av-file-btn" class="ghost" type="button">上传音视频</button>
-            <span class="hint" id="av-file-name">或选择一个本地音视频文件</span>
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 22V8m-6 6 6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 21v3a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            <div class="dropzone__text">
+              <strong>拖一个音视频到这里</strong>
+              <span class="hint" id="av-file-name">或点击选择 · mp3 / m4a / wav / mp4 / mov</span>
+            </div>
+            <button id="av-file-btn" class="ghost" type="button">选择文件</button>
           </div>
-          <label for="av-title">标题（可空）</label>
-          <input id="av-title" class="ui-input" placeholder="留空则用视频标题" />
+          <details class="cookie-fallback" id="av-cookie-fallback">
+            <summary>链接抓不到？这里看兜底说明 <span>小红书 / 抖音 偶发要求登录时</span></summary>
+            <p class="hint">程序会先用匿名方式抓；抓不到时会<b>自动</b>改用你这台电脑上 Chrome 已登录的 cookie 再试一次，全程只在本机读取、不上传不外发。第一次可能弹一次系统授权，点「允许」即可。</p>
+            <p class="hint">如果自动兜底仍失败（个别小红书笔记登录态反而抓不到），最稳的办法是<b>直接在 App 里保存视频，然后上传音视频文件</b>。</p>
+            <p class="hint" id="av-cookie-note">发生失败时，这里会告诉你下一步该怎么做。</p>
+          </details>
         </div>
 
         <div class="field-group">
-          <div class="group-head"><span>02</span><div><h3>报告形态</h3><p>精读是逐节细读；速览只给要点和几张关键图。</p></div></div>
+          <div class="row">
+            <button class="primary big" id="av-generate" type="button">一键生成报告</button>
+            <span class="hint" id="av-gen-msg" aria-live="polite"></span>
+          </div>
+          <p class="hint" id="av-msg" aria-live="polite"></p>
+        </div>
+
+        <details class="advanced-opts" id="av-advanced">
+          <summary>高级选项 <span>报告形式、标题、转写稿微调</span></summary>
           <div class="field">
-            <label for="av-mode">报告形式</label>
-            <select id="av-mode" class="ui-input">
+            <span class="field-label">报告形式</span>
+            <div class="segmented" role="radiogroup" aria-label="报告形式" data-target="av-mode">
+              <button type="button" role="radio" aria-checked="true" data-value="standard">精读 · 逐节</button>
+              <button type="button" role="radio" aria-checked="false" data-value="brief">速览 · 要点</button>
+              <button type="button" role="radio" aria-checked="false" data-value="text">纯文字 · 最快</button>
+            </div>
+            <select id="av-mode" data-upgraded="1" hidden aria-label="报告形式">
               <option value="standard">精读报告（逐节，带几张图）</option>
               <option value="brief">速览报告（要点 + 少量图）</option>
               <option value="text">纯文字版（不配图，最快）</option>
             </select>
           </div>
-        </div>
-
-        <div class="field-group">
-          <div class="group-head"><span>03</span><div><h3>取材与转写</h3><p>先转写成文字稿；确认后再生成报告。</p></div></div>
-          <div class="row">
-            <button class="primary" id="av-transcribe" type="button">开始取材转写</button>
-            <span class="hint" id="av-msg" aria-live="polite"></span>
-          </div>
-          <label for="av-transcript">转写稿（可编辑）</label>
-          <textarea id="av-transcript" class="ui-input" rows="8" placeholder="转写完成后会出现在这里，可直接修改后再生成报告"></textarea>
+          <label for="av-title">标题（可空，AI 会自己拟）</label>
+          <input id="av-title" class="ui-input" placeholder="留空则用视频标题" />
+          <label for="av-transcript">转写稿（生成后会出现在这里，可改后重新生成）</label>
+          <textarea id="av-transcript" class="ui-input" rows="6" placeholder="留空即可，点「一键生成报告」时 AI 会先转写"></textarea>
           <div class="row" style="margin-top:10px">
-            <button class="primary big" id="av-generate" type="button">用这份转写稿生成报告</button>
-            <span class="hint" id="av-gen-msg" aria-live="polite"></span>
+            <button class="ghost" id="av-transcribe" type="button">只取材转写（先看文字稿）</button>
           </div>
-        </div>
+        </details>
       </div>
 
       <div class="composer-settings">
-        <div class="field">
-          <label for="figure-style">插图风格</label>
-          <select id="figure-style" class="ui-input">
-            <option value="standard">标准：关系清楚，带读图注释</option>
-            <option value="rich">丰富：更多构图变体、视觉重点、图标和结论</option>
-            <option value="minimal">极简：只保留主关系和必要标签</option>
-          </select>
-        </div>
+        <label class="toggle">
+          <input type="checkbox" id="with-figures" checked />
+          <span class="toggle-track" aria-hidden="true"></span>
+          <span class="toggle-text">生成配图<small>关掉则只出纯文字，最快</small></span>
+        </label>
         <p class="hint" id="model-hint">正在读取模型配置…</p>
       </div>
 
       <div class="composer-actions">
-        <button class="primary big" id="start-topic" type="button">先做知识简报</button>
+        <button class="primary big" id="start-topic" type="button">开始生成</button>
         <button class="primary big" id="generate" type="button">开始生成</button>
       </div>
-      <p class="hint composer-note" id="composer-note">先生成知识简报，确认事实和角度后，再决定做成一条线还是一篇长文。不会直接消耗整篇长文的费用。</p>
+      <p class="hint composer-note" id="composer-note">给出主题，其余交给 AI：自动调研、规划、写稿、配图、成页。中途可随时取消。</p>
 
       <div class="result" id="result" aria-live="polite" hidden></div>
       <pre class="log" id="log" role="log" aria-live="polite" hidden></pre>
@@ -218,8 +216,22 @@
       <div><span class="eyebrow">作品</span><h1>已经做出来的东西</h1><p>轨迹、长文和合集都在这里。打开、编辑、核查或导出。</p></div>
     </div>
     <div class="works-card">
-      <label for="shelf-search">搜索</label>
-      <input id="shelf-search" class="ui-input" type="search" placeholder="按标题筛选…" />
+      <div class="shelf-tools">
+        <div class="shelf-search-wrap">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m13.2 13.2 3.3 3.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <label class="sr-only" for="shelf-search">搜索作品</label>
+          <input id="shelf-search" class="ui-input" type="search" placeholder="按标题筛选…" />
+        </div>
+        <div class="shelf-filters" role="group" aria-label="按类型筛选">
+          <button type="button" class="chip is-on" data-filter="all" aria-pressed="true">全部</button>
+          <button type="button" class="chip" data-filter="report" aria-pressed="false">报告</button>
+          <button type="button" class="chip" data-filter="longform" aria-pressed="false">长文</button>
+          <button type="button" class="chip" data-filter="trajectory" aria-pressed="false">轨迹</button>
+          <button type="button" class="chip" data-filter="book" aria-pressed="false">合集</button>
+          <button type="button" class="chip" data-filter="pending" aria-pressed="false">进行中</button>
+        </div>
+        <span class="shelf-count" id="shelf-count" aria-live="polite"></span>
+      </div>
       <ul class="shelf" id="shelf"></ul>
     </div>
   </section>
@@ -228,7 +240,10 @@
     <div class="settings-page">
       <div class="works-head"><div><span class="eyebrow">设置</span><h1>模型与发布</h1><p>模型决定文字质量；发布和备份收在高级里。</p></div></div>
       <div class="settings-card">
-        <h2>模型</h2>
+        <div class="settings-card__head">
+          <h2>模型</h2>
+          <span class="status-pill" id="model-pill">未配置</span>
+        </div>
         <p class="hint">支持 OpenAI、Anthropic、Gemini、DeepSeek、Kimi、GLM、千问、MiniMax、硅基流动、OpenRouter、Ollama，以及任意 OpenAI 兼容服务。</p>
 
         <label for="provider-btn">服务商</label>
@@ -249,7 +264,7 @@
         <input id="apikey" class="ui-input" type="password" placeholder="粘贴 key，保存后只存在本机" autocomplete="off" />
         <p class="hint" id="key-state"></p>
 
-        <div class="row">
+        <div class="row row-actions">
           <button class="primary" id="save-config" type="button">保存</button>
           <button id="test-config" type="button">测试连接</button>
         </div>
@@ -257,7 +272,10 @@
       </div>
 
       <div class="settings-card">
-        <h2>视觉审稿</h2>
+        <div class="settings-card__head">
+          <h2>视觉审稿</h2>
+          <span class="status-pill" id="review-pill">关闭</span>
+        </div>
         <p class="hint">每张图渲染后转成 PNG，交给多模态模型「看图」审稿：重叠、失衡、重点不突出、与主张不符都会带着原因重画。会额外消耗调用；模型不支持图片时自动停用，不影响生成。</p>
         <label for="visual-review">审稿模式</label>
         <select id="visual-review" class="ui-input">
@@ -271,14 +289,17 @@
           <button id="vision-pull" class="ghost" type="button" style="flex:0 0 auto">拉取视觉模型</button>
         </div>
         <p class="hint" id="vision-pull-msg"></p>
-        <div class="row" style="margin-top:10px">
+        <div class="row row-actions" style="margin-top:10px">
           <button class="primary" id="review-save" type="button">保存审稿设置</button>
         </div>
         <p class="hint" id="review-state"></p>
       </div>
 
       <div class="settings-card">
-        <h2>场景图生图（可选）</h2>
+        <div class="settings-card__head">
+          <h2>场景图生图（可选）</h2>
+          <span class="status-pill" id="imagegen-pill">未启用</span>
+        </div>
         <p class="hint">填了之后，场景图改由图像生成模型出图（模型先发明一个怪诞隐喻再画），换来更大胆的画面；不填或生成失败时自动回退手绘 SVG，不会丢图。需 OpenAI 兼容的 /images/generations 端点。</p>
         <label for="imagegen-baseurl">生图接口地址（留空则沿用主模型地址）</label>
         <input id="imagegen-baseurl" class="ui-input" placeholder="千问：https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" autocomplete="off" />
@@ -299,14 +320,17 @@
         </select>
         <label for="imagegen-negative">反向提示词（可选，千问 3.0 支持）</label>
         <input id="imagegen-negative" class="ui-input" placeholder="例如：realistic photo, 3d render, gradient, shadow" autocomplete="off" />
-        <div class="row" style="margin-top:10px">
+        <div class="row row-actions" style="margin-top:10px">
           <button class="primary" id="imagegen-save" type="button">保存生图配置</button>
         </div>
         <p class="hint" id="imagegen-state"></p>
       </div>
 
       <div class="settings-card">
-        <h2>七牛云发布</h2>
+        <div class="settings-card__head">
+          <h2>七牛云发布</h2>
+          <span class="status-pill" id="qiniu-pill">未配置</span>
+        </div>
         <p class="hint">把轨迹页上传到七牛，得到一个可以直接分享的静态链接。需要公开读的 bucket 和已绑定的域名。</p>
         <label for="qiniu-ak">AccessKey</label>
         <input id="qiniu-ak" class="ui-input" placeholder="七牛 AccessKey" autocomplete="off" />
@@ -327,7 +351,7 @@
           </div>
         </div>
         <p class="hint">Bucket 是空间名称，不是 z0 / z1 这类区域代码；域名要绑定到同一个空间。测试失败时会列出当前 AK 下可用的空间。</p>
-        <div class="row">
+        <div class="row row-actions">
           <button class="primary" id="qiniu-save" type="button">保存七牛配置</button>
           <button id="qiniu-test" type="button">测试 bucket</button>
         </div>
@@ -349,7 +373,7 @@
         <p class="hint" id="folio-state"></p>
 
         <span class="label-caption">备份与缓存</span>
-        <div class="row">
+        <div class="row row-actions">
           <button id="backup" type="button">下载备份</button>
           <button id="backup-redacted" class="ghost" type="button">下载脱敏备份（可外发）</button>
           <button id="restore-btn" class="ghost" type="button">恢复备份</button>
@@ -369,14 +393,18 @@
       <div class="editor-layout">
         <div class="editor-left">
           <div class="editor-bar">
-            <select id="edit-target" aria-label="选择要编辑的篇目"></select>
-            <input id="edit-book-title" placeholder="篇标题" />
-            <button class="primary" id="save-all" type="button">保存并重排</button>
-            <button class="ghost" id="regen-chapter" type="button">重配本篇图</button>
-            <button class="ghost" id="undo-last" type="button">撤销上次操作</button>
-            <button class="ghost" id="toggle-overview" type="button">图稿总览</button>
-            <button class="ghost" id="history-snapshots" type="button">历史快照</button>
-            <button class="ghost" id="export-chapter-md" type="button">导出本篇 Markdown</button>
+            <div class="editor-bar__pick">
+              <select id="edit-target" aria-label="选择要编辑的篇目"></select>
+              <input id="edit-book-title" placeholder="篇标题" aria-label="篇标题" />
+            </div>
+            <div class="editor-bar__acts">
+              <button class="primary" id="save-all" type="button">保存并重排</button>
+              <button class="ghost" id="regen-chapter" type="button">重配本篇图</button>
+              <button class="ghost" id="undo-last" type="button">撤销上次操作</button>
+              <button class="ghost" id="toggle-overview" type="button">图稿总览</button>
+              <button class="ghost" id="history-snapshots" type="button">历史快照</button>
+              <button class="ghost" id="export-chapter-md" type="button">导出本篇 Markdown</button>
+            </div>
             <span class="hint" id="save-msg" aria-live="polite"></span>
           </div>
           <div id="dup-strip" class="dup-strip" hidden></div>

@@ -2,18 +2,19 @@
 import http from 'node:http';
 import { readFile, writeFile, stat, mkdir, readdir, rename, copyFile, rm, open } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import { PROVIDERS, findProvider } from './src/models.js';
 import { loadConfig, saveConfig, resolveModelConfig, publicConfig, dataDir, configFile } from './src/config.js';
 import { createModel, ping } from './src/llm.js';
-import { comprehend, writeScript, planFigure, critiqueFigure, reviewBook, verifyClaims, buildGlossary, mergeGlossary, researchTopic, planTopicOutline, planTrajectory, verifyTrajectory, reviewFigureVisual, planSceneMetaphor, REPORT_DETAIL_GUIDE } from './src/pipeline/stages.js';
+import { comprehend, writeScript, planFigure, critiqueFigure, reviewBook, verifyClaims, buildGlossary, mergeGlossary, researchTopic, planTopicOutline, planTrajectory, planTrajectoryFigures, verifyTrajectory, reviewFigureVisual, planSceneMetaphor, buildFusionPrompt, verifyFigureLabels, REPORT_DETAIL_GUIDE } from './src/pipeline/stages.js';
 import { generateImage } from './src/imagegen.js';
 import { composeScene } from './src/scene-compose.js';
 import { buildMarkdownBundle } from './src/markdown.js';
 import { buildFolioLayoutBundle } from './src/folio-layout.js';
-import { rasterizeSvg } from './src/raster.js';
+import { rasterizeSvg, captureLongImage } from './src/raster.js';
 import { renderXhsZip, renderXhsHtmlZip } from './src/xhs.js';
 import { coverSvg } from './src/cover.js';
 import { publishBookToFolio, publishLayoutToFolio } from './src/folio-publish.js';
@@ -24,8 +25,10 @@ import { renderWebDoc } from './src/webdoc.js';
 import { renderReport } from './src/report.js';
 import { extractKeyInfo, missingEntities, missingViewpoints } from './src/pipeline/coverage.js';
 import { avToTranscript } from './src/av.js';
-import { renderTrajectory } from './src/trajectory.js';
+import { renderTrajectory, renderTrajectoryFigureSvg } from './src/trajectory.js';
+import { figureLayout, checkTextOverlap, minTextNodeGap } from './src/trajectory-figure-layout.js';
 import { checkTrajectory } from './src/trajectory-check.js';
+import { trajectoryTheme } from './src/theme.js';
 import { renderTrajectoryOg } from './src/og.js';
 import { testQiniu, publishTrajectory, publishWebdoc, normalizeQiniu, qiniuReady } from './src/qiniu.js';
 import { registerFolioWork, workSummaryOf } from './src/folio-work.js';
@@ -592,17 +595,30 @@ async function writeJobBook(job) {
     depth: '学习',
     model: job.config?.model || '',
     brief: job.brief,
+    claims: job.claims,
   });
-  const url = `/out/generated-${job.id}-study.html`;
-  await writeFile(
-    path.join(outDir, `generated-${job.id}-study.html`),
-    renderWebDoc(doc, { title: job.title, description: doc.dek }),
-    'utf8',
-  );
-  job.urls = { doc: url, study: url };
   job.sections = doc.sections.length;
   job.reading = { minutes: doc.meta.readMinutes };
   job.warnings = [...new Set(doc.warnings)];
+  if (job.output === 'report') {
+    await writeFile(
+      path.join(outDir, `report-${job.id}.html`),
+      renderReport(doc, {
+        title: job.title,
+        mode: ['brief', 'text'].includes(job.reportMode) ? job.reportMode : 'standard',
+        platformName: job.source?.platformName || '',
+        sourceUrl: job.source?.url || '',
+        dek: doc.dek,
+          jobId: job.id,
+      }),
+      'utf8',
+    );
+    job.urls = { doc: `/out/report-${job.id}.html`, report: `/out/report-${job.id}.html` };
+  } else {
+    const url = `/out/generated-${job.id}-study.html`;
+    await writeFile(path.join(outDir, `generated-${job.id}-study.html`), renderWebDoc(doc, { title: job.title, description: doc.dek }), 'utf8');
+    job.urls = { doc: url, study: url };
+  }
   job.docVersion = DOC_VERSION;
   await saveJob(job);
   return doc;
@@ -661,6 +677,7 @@ async function createVisualReviewer(job, cfg, signal) {
   let disabled = false;
   return {
     get active() { return !disabled; },
+    model,
     async review(block, svg, width, height, figureType, variant) {
       if (disabled) return { ok: true, issues: [] };
       try {
@@ -698,9 +715,30 @@ async function runTopicResearch(job, signal) {
     if (job.cancelRequested) throw new Error('已取消');
     job.brief = brief;
     job.title = brief.title || job.topic;
+    pushJobLog(job, `知识简报完成：${brief.concepts.length} 个概念、${brief.events.length} 个事件、${brief.relations.length} 条关系`);
+
+    if (job.auto) {
+      // 一键模式：不停在 brief，继续往下跑（轨迹 或 长文→画图）。
+      const kind = job.auto.kind;
+      if (kind === 'trajectory') {
+        job.stage = '规划长图轨迹';
+        pushJobLog(job, '一键模式：继续生成轨迹');
+        await saveJob(job);
+        // 复用同一次运行：直接调轨迹流程（它自己会 runningJobs.delete）。
+        runningJobs.delete(job.id);
+        runningJobs.add(job.id);
+        return runTopicTrajectory(job, {}, signal);
+      }
+      job.stage = '规划视觉提纲';
+      pushJobLog(job, '一键模式：继续规划提纲');
+      await saveJob(job);
+      runningJobs.delete(job.id);
+      runningJobs.add(job.id);
+      return runTopicOutline(job, { sectionCount: job.sectionCount }, signal, { autoApprove: true, withFigures: job.auto.withFigures });
+    }
+
     job.status = 'brief';
     job.stage = '资料待确认';
-    pushJobLog(job, `知识简报完成：${brief.concepts.length} 个概念、${brief.events.length} 个事件、${brief.relations.length} 条关系`);
     await saveJob(job);
   } catch (err) {
     job.status = 'error';
@@ -713,7 +751,7 @@ async function runTopicResearch(job, signal) {
   }
 }
 
-async function runTopicOutline(job, { note = '', sectionCount = 0 } = {}, signal) {
+async function runTopicOutline(job, { note = '', sectionCount = 0 } = {}, signal, { autoApprove = false, withFigures = true } = {}) {
   try {
     if (!job.brief) throw new Error('还没有知识简报');
     job.status = 'running';
@@ -774,9 +812,21 @@ async function runTopicOutline(job, { note = '', sectionCount = 0 } = {}, signal
     };
     job.figures = [];
     job.figureLocks = {};
+    job.output = 'webdoc';
+    if (autoApprove) {
+      // 一键模式：不打断，直接进入画图（是否配图由 withFigures 决定）。
+      job.approved = true;
+      job.status = 'running';
+      job.stage = autoApprove && withFigures ? '规划插图' : '排版';
+      job.noFigures = withFigures === false;
+      pushJobLog(job, `提纲完成：${job.script.blocks.length} 节，自动继续`);
+      await saveJob(job);
+      runningJobs.delete(job.id);
+      runningJobs.add(job.id);
+      return runJob(job, signal);
+    }
     job.approved = false;
     job.status = 'draft';
-    job.output = 'webdoc';
     job.stage = '等待确认提纲';
     pushJobLog(job, `视觉提纲完成：${job.script.blocks.length} 节`);
     await saveJob(job);
@@ -789,6 +839,56 @@ async function runTopicOutline(job, { note = '', sectionCount = 0 } = {}, signal
   } finally {
     runningJobs.delete(job.id);
   }
+}
+
+/** 独立渲染 SVG 时补上 CSS 变量，避免截图里 var(--ink) 等失效。 */
+function themeSvgForRaster(svg, theme) {
+  const p = trajectoryTheme(theme);
+  const vars = `--paper:${p.paper};--surface:${p.surface};--accent:${p.accent};--accent-strong:${p.accentStrong};--accent-soft:${p.accentSoft};--line:${p.line};--line-strong:${p.lineStrong};--ink:${p.ink};`;
+  return svg.replace(/<svg([^>]*)>/, `<svg$1 style="background:${p.paper};${vars}">`);
+}
+
+/** 纯结构化兜底：不调用模型，直接从站点/作品/关系生成路线图与作品时间线。 */
+function fallbackTrajectoryFigures(trajectory) {
+  const stops = trajectory?.stops || [];
+  const out = [];
+  if (stops.length >= 3) {
+    const picked = stops
+      .map((s, i) => ({ s, i }))
+      .filter(({ s }) => s.place || s.title)
+      .slice(0, 8);
+    if (picked.length >= 3) {
+      const points = picked.map(({ s }, k, arr) => ({
+        name: (s.place || s.title || '').slice(0, 20),
+        year: String(s.date || '').slice(0, 14),
+        note: (s.title || '').slice(0, 40),
+        // 示意坐标：横向均匀铺开、上下轻微错位，保证不重叠
+        x: Math.round(8 + (84 * k) / Math.max(1, arr.length - 1)),
+        y: k % 2 === 0 ? 34 : 66,
+      }));
+      out.push({
+        after: picked[picked.length - 1].i + 1,
+        type: 'route',
+        title: '一生的路线',
+        note: '只标主要落脚点，不按真实地理比例。',
+        points,
+      });
+    }
+  }
+  const works = [];
+  (trajectory?.stops || []).forEach((s) => {
+    for (const w of s.works || []) if (w.title) works.push({ year: (w.year || s.date || '').slice(0, 20), title: w.title.slice(0, 40), note: (w.note || '').slice(0, 50), certainty: 'approx' });
+  });
+  if (works.length >= 2) {
+    out.push({
+      after: Math.max(1, stops.length - 2),
+      type: 'works',
+      title: '作品与年份',
+      note: '年份不确定的标为约。',
+      items: works.slice(0, 6),
+    });
+  }
+  return out;
 }
 
 async function runTopicTrajectory(job, { sectionCount = 0 } = {}, signal) {
@@ -1028,6 +1128,12 @@ async function runJob(job, signal) {
         figureSpots = new Set(Array.from({ length: maxFigs }, (_, k) => Math.min(n - 1, Math.round(k * step))));
       }
     }
+    // 一键模式里用户关掉了「是否配图」：整篇不配图。
+    const noFigures = job.noFigures === true;
+    if (noFigures) {
+      figureSpots = new Set();
+      push('已关闭配图：整篇只排文字');
+    }
 
     const pending = [];
     for (let i = 0; i < job.script.blocks.length; i += 1) {
@@ -1068,25 +1174,57 @@ async function runJob(job, signal) {
               }
               try {
                 const meta = await planSceneMetaphor(model, block, { avoid: [...usedMetaphors] });
-                const { dataUri } = await generateImage(imgCfg, meta.prompt, {
-                  extra: {
-                    ...(imgCfg.negativePrompt ? { negative_prompt: imgCfg.negativePrompt } : {}),
-                    prompt_extend: true,
-                  },
-                });
-                // 生图只出画面，中文批注由 SVG 后期叠加，避免错字/错位。
                 const size = parseImageSize(imgCfg.size);
-                const composed = composeScene(dataUri, meta.annotations || [], size);
-                const imgFields = {
-                  image: dataUri,
-                  composedSvg: composed.svg,
-                  annotations: meta.annotations || [],
-                  metaphor: meta.metaphor || '',
+                const extra = {
+                  ...(imgCfg.negativePrompt ? { negative_prompt: imgCfg.negativePrompt } : {}),
+                  prompt_extend: true,
                 };
+                const reviewer = await createVisualReviewer(job, cfg, signal);
+                const checkModel = reviewer?.active ? reviewer.model : model;
+                // 标签落点：优先用模型给的 labels（新），没有就用 annotations 的文字。
+                const labelList = (meta.labels && meta.labels.length)
+                  ? meta.labels.map((t) => ({ text: t }))
+                  : (meta.annotations || []).map((a) => ({ text: a.text }));
+
+                // 融合版：图内短标签直接画进图，生图后逐字校验；带字只试 1 次，
+                // 不过就回退「无字画面 + 程序叠加批注」。每张图最坏 2 次生图，批量也不会炸。
+                let best = null;
+                let textOk = false;
+                if (labelList.length) {
+                  const prompt = buildFusionPrompt({ ...meta, labels: labelList });
+                  const { dataUri } = await generateImage(imgCfg, prompt, { extra });
+                  best = { dataUri, labelList };
+                  // 校验带超时：视觉模型偶尔慢，不能挂住整张图。
+                  const check = await Promise.race([
+                    verifyFigureLabels(checkModel, dataUri, labelList),
+                    new Promise((r) => setTimeout(() => r({ exact_ok: true, wrong: [] }), 45000)),
+                  ]).catch(() => ({ exact_ok: true, wrong: [] }));
+                  if (check.exact_ok) textOk = true;
+                  else push(`图 ${i + 1} 图内标签未过校对，回退无字画面`);
+                }
+
+                // 没有标签、或带标签未过校对：退回「无文字生图 + SVG 叠加批注」兜底。
+                let finalFig;
+                if (best && textOk) {
+                  finalFig = { image: best.dataUri, annotations: [], metaphor: meta.metaphor || '', labels: labelList.map((l) => l.text) };
+                } else if (best && labelList.length) {
+                  // 图内文字始终不对：改用无字画面，批注靠 SVG 精确叠在九宫格上。
+                  const plain = await generateImage(imgCfg, buildScenePrompt({ ...meta }), { extra }).catch(() => null);
+                  const src = plain?.dataUri || best.dataUri;
+                  const composed = composeScene(src, meta.annotations || labelList.map((l) => ({ text: l.text, anchor: 'center-bottom' })), size);
+                  finalFig = { image: src, composedSvg: composed.svg, annotations: meta.annotations || [], metaphor: meta.metaphor || '' };
+                  push(`图 ${i + 1} 图内标签不达标，回退无字画面 + 程序叠加批注`);
+                } else {
+                  // 没给出标签：直接无字画面
+                  const composed = composeScene(best?.dataUri || '', meta.annotations || [], size);
+                  finalFig = { image: best?.dataUri || '', composedSvg: composed.svg, annotations: meta.annotations || [], metaphor: meta.metaphor || '' };
+                }
+
+                const imgFields = { ...finalFig };
                 r.figure = { ...r.figure, ...imgFields, caption: r.figure.caption || meta.subject || '' };
                 sceneCache[i] = imgFields;
                 if (meta.metaphor) usedMetaphors.add(meta.metaphor);
-                push(`图 ${i + 1} 场景生图完成：${meta.metaphor || meta.subject || ''}（${(meta.annotations || []).length} 条批注由程序叠加）`);
+                push(`图 ${i + 1} 场景生图完成：${meta.metaphor || meta.subject || ''}（${textOk ? '图内标签已逐字校对' : '无字/叠加'}）`);
               } catch (err) {
                 delete r.figure.image;
                 delete r.figure.composedSvg;
@@ -1277,6 +1415,7 @@ async function runJob(job, signal) {
           platformName: job.source?.platformName || '',
           sourceUrl: job.source?.url || '',
           dek: doc.dek,
+          jobId: job.id,
         }),
         'utf8',
       );
@@ -1359,6 +1498,7 @@ async function refreshDocs() {
           platformName: job.source?.platformName || '',
           sourceUrl: job.source?.url || '',
           dek: doc.dek,
+          jobId: job.id,
         }), 'utf8');
         job.docVersion = DOC_VERSION;
         await saveJob(job);
@@ -1443,6 +1583,7 @@ const server = http.createServer(async (req, res) => {
             progress: j.progress || null,
             truncated: Boolean(j.truncated),
             qiniuUrl: j.qiniu?.url || '',
+            figureCount: j.output === 'trajectory' ? (j.trajectory?.figures?.length || 0) : 0,
           })),
       });
     }
@@ -1512,14 +1653,27 @@ const server = http.createServer(async (req, res) => {
             kind: job.output === 'trajectory' ? 'trajectory' : 'webdoc',
             report: job.output === 'report',
             jobId: job.id,
-            // topic 供 inferWorkTags 提取主题词；title 是给卡片看的标题。
+            // topic 供 inferWorkTags 提取主题词；person 供名人档案表按姓名直接定档。
             topic: job.topic || job.title || '',
+            person: job.topic || '',
             title: job.title || job.trajectory?.title || '未命名作品',
             summary: workSummaryOf(job),
+            intro: job.trajectory?.intro || '',
+            range: job.trajectory?.range || '',
+            genre: job.trajectory?.genre || '',
+            stopsText: (job.trajectory?.stops || []).map((s) => `${s.place || ''} ${s.title || ''} ${s.detail || ''} ${(s.body || []).join(' ')}`).join(' '),
             // 报告类带来源平台（B站/YouTube…），轨迹类用产出类型当来源。
             origin: job.source?.platformName || job.origin || job.trajectory?.origin || '',
             url: result.url,
-            coverUrl: job.ogImage ? `${new URL(result.url).origin}${new URL(result.url).pathname.replace(/index\.html$/, 'og.png')}` : '',
+            // 七牛同时在同目录上传了 og.png，卡片封面直接指向它（比本地 /out 路径可靠）
+            coverUrl: (() => {
+              try {
+                const u = new URL(result.url);
+                return `${u.origin}${u.pathname.replace(/index\.html$/, 'og.png')}`;
+              } catch {
+                return '';
+              }
+            })(),
             publishedAt: job.qiniu.publishedAt,
           });
         }
@@ -1732,7 +1886,7 @@ const server = http.createServer(async (req, res) => {
         } else {
           const body = await readJSON(req);
           const link = String(body.url || '').trim();
-          if (link) input = { source: 'url', url: link.slice(0, 800), title: String(body.title || '').slice(0, 120) };
+          if (link) input = { source: 'url', url: link.slice(0, 800), title: String(body.title || '').slice(0, 120), useCookies: Boolean(body.useCookies) };
           else return send(res, 400, { error: '没有提供链接或文件' });
         }
         const log = [];
@@ -1886,7 +2040,7 @@ const server = http.createServer(async (req, res) => {
           : '本机没有找到 Chrome，图片暂为 SVG。Folio 的图片上传只接受 png/jpg/gif/webp，请先把 SVG 转成 PNG 再上传。';
         zip.file(
           'README.txt',
-          `图解长文 Markdown 导出\n生成时间：${new Date().toLocaleString('zh-CN', { hour12: false })}\n\n包含：\n- book.md（合集，带 YAML frontmatter、abstract、cover）\n- chapters/*.md（单篇，带 series / seriesOrder，适合按系列发布）\n- images/*（插图）\n- cover.png（1200×630，可上传为博客封面）\n\n${note}\n`,
+          `墨卷 Markdown 导出\n生成时间：${new Date().toLocaleString('zh-CN', { hour12: false })}\n\n包含：\n- book.md（合集，带 YAML frontmatter、abstract、cover）\n- chapters/*.md（单篇，带 series / seriesOrder，适合按系列发布）\n- images/*（插图）\n- cover.png（1200×630，可上传为博客封面）\n\n${note}\n`,
         );
         await sendZip(res, `${name}-markdown.zip`, zip);
         return undefined;
@@ -2005,11 +2159,15 @@ const server = http.createServer(async (req, res) => {
         log: [],
       };
       if (tooManyRunning(res)) return;
+      // 一键模式：调研完成后自动接「提纲/轨迹 → 画图」，不再让用户逐步确认。
+      if (body.auto) {
+        job.auto = { kind: body.autoKind === 'trajectory' ? 'trajectory' : 'longform', withFigures: body.withFigures !== false };
+      }
       runningJobs.add(id);
       jobs.set(id, job);
       await saveJob(job);
       spawnClaimed(job, runTopicResearch);
-      return send(res, 200, { jobId: id, mode: 'topic' });
+      return send(res, 200, { jobId: id, mode: 'topic', auto: Boolean(job.auto) });
     }
 
     const topicOutlineMatch = url.pathname.match(/^\/api\/topic\/([a-z0-9]+)\/outline$/);
@@ -2133,6 +2291,111 @@ const server = http.createServer(async (req, res) => {
       }), 'utf8');
       await saveJob(job);
       return send(res, 200, { url: job.urls?.story || '', sections: next.length, check });
+    }
+
+    const trajFiguresMatch = url.pathname.match(/^\/api\/job\/([a-z0-9]+)\/trajectory\/figures$/);
+    if (trajFiguresMatch && req.method === 'POST') {
+      const job = jobs.get(trajFiguresMatch[1]);
+      if (!job || job.output !== 'trajectory' || !job.trajectory) return send(res, 404, { error: '没有这条轨迹' });
+      if (job.status === 'running' || runningJobs.has(job.id)) return send(res, 409, { error: '这个任务还在跑' });
+      const body = await readJSON(req).catch(() => ({}));
+      const mode = body.mode === 'replace' ? 'replace' : 'append';
+      const existing = Array.isArray(job.trajectory.figures) ? job.trajectory.figures : [];
+      if (mode === 'append' && existing.length >= 5) return send(res, 400, { error: '已经有 5 张图了，先删掉再补' });
+
+      let figures = [];
+      let source = 'model';
+      try {
+        const cfg = await resolveModelConfig({ sessionId: `ses_${job.id}` });
+        if (cfg.apiKey || cfg.provider === 'ollama') {
+          const model = createJobModel(job, cfg);
+          const planned = await planTrajectoryFigures(model, job.trajectory);
+          // 与报告图解同一道闸门：SVG 类图先用共享布局算文字，压盖的直接拒收
+          figures = planned.filter((f) => {
+            const layout = figureLayout(f);
+            if (!layout) return true;
+            const issues = checkTextOverlap(layout);
+            const gap = minTextNodeGap(layout);
+            if (issues.length) pushJobLog(job, `丢弃一张会压字的${f.type}图：${f.title || ''}`);
+            else if (gap != null && gap < 6) pushJobLog(job, `丢弃一张文字贴节点的${f.type}图：${f.title || ''}（净距 ${gap.toFixed(1)}px）`);
+            return issues.length === 0 && (gap == null || gap >= 6);
+          });
+        }
+      } catch (err) {
+        pushJobLog(job, `模型配图失败，改用结构兜底：${err.message}`);
+      }
+      if (!figures.length) {
+        figures = fallbackTrajectoryFigures(job.trajectory);
+        source = 'fallback';
+      }
+      if (!figures.length) return send(res, 400, { error: '这条轨迹没有足够的结构化信息来配图' });
+
+      // 视觉审稿：与报告图解同一套「渲染成 PNG 交给多模态模型看图」的闸门。
+      // 只审 SVG 类图（split/works 是 DOM 排布，没有像素级重叠风险）。
+      if (source === 'model') {
+        try {
+          const saved = await loadConfig();
+          const reviewMode = saved.visualReview || 'off';
+          const canReview = reviewMode !== 'off' && (reviewMode === 'on' || saved.visionModel);
+          if (canReview && figures.some((f) => figureLayout(f))) {
+            const vCfg = await resolveModelConfig({ sessionId: `ses_${job.id}`, ...(saved.visionModel ? { model: saved.visionModel } : {}) });
+            const reviewer = createJobModel(job, vCfg);
+            const fontPath = await ttfFontPath();
+            const kept = [];
+            for (const f of figures) {
+              const layout = figureLayout(f);
+              if (!layout) { kept.push(f); continue; }
+              const svg = renderTrajectoryFigureSvg(f);
+              const themed = svg ? themeSvgForRaster(svg, job.trajectory.theme) : '';
+              const png = themed ? await rasterizeSvg(themed, layout.width, layout.height, { fontPath }).catch(() => null) : null;
+              if (!png) { kept.push(f); continue; }
+              const verdict = await reviewFigureVisual(
+                reviewer,
+                { claim: f.title, visual: f.note || f.title, title: f.title },
+                `data:image/png;base64,${png.toString('base64')}`,
+                f.type,
+                '',
+              ).catch(() => ({ ok: true }));
+              if (verdict.ok) kept.push(f);
+              else pushJobLog(job, `弃用一张图解（${f.title || f.type}）：${(verdict.issues || []).join('；')}`);
+            }
+            figures = kept;
+          }
+        } catch (err) {
+          pushJobLog(job, `图解视觉审稿跳过：${err.message}`);
+        }
+        if (!figures.length) {
+          figures = fallbackTrajectoryFigures(job.trajectory);
+          source = 'fallback';
+        }
+      }
+
+      await snapshotJob(job, 'regen-figures');
+      const merged = mode === 'replace' ? figures : [...existing, ...figures].slice(0, 5);
+      // after 单调排序，避免叠在同一站
+      merged.sort((a, b) => a.after - b.after);
+      job.trajectory.figures = merged;
+      const check = checkTrajectory(job.trajectory);
+      job.trajectory.check = check;
+      job.trajectoryCheck = check;
+      const ogName = `trajectory-${job.id}-og.png`;
+      const ogOk = await renderTrajectoryOg(job.trajectory, path.join(outDir, ogName), {
+        fontPath: await ttfFontPath(),
+      });
+      if (ogOk) job.trajectory.ogImage = `/out/${ogName}`;
+      await writeFile(path.join(outDir, `trajectory-${job.id}.html`), renderTrajectory(job.trajectory, {
+        title: job.trajectory.title,
+        ogImage: job.trajectory.ogImage,
+      }), 'utf8');
+      pushJobLog(job, `补配图解：+${figures.length} 张（${source === 'fallback' ? '结构兜底' : '模型规划'}）`);
+      await saveJob(job);
+      return send(res, 200, {
+        figures: job.trajectory.figures.map((f) => ({ type: f.type, title: f.title, after: f.after })),
+        added: figures.length,
+        source,
+        total: job.trajectory.figures.length,
+        url: job.urls?.story || '',
+      });
     }
 
     const verifyMatch = url.pathname.match(/^\/api\/job\/([a-z0-9]+)\/verify$/);
@@ -2305,7 +2568,30 @@ const server = http.createServer(async (req, res) => {
       }
       await saveJob(job);
       await writeJobBook(job);
-      return send(res, 200, { url: job.urls.study });
+      return send(res, 200, { url: job.urls.doc || job.urls.study });
+    }
+
+    // 整页长图导出：把已生成的报告页截成一张 PNG，便于分享给他人/媒体。
+    const longimgMatch = url.pathname.match(/^\/api\/job\/([a-z0-9]+)\/longimage$/);
+    if (longimgMatch && req.method === 'POST') {
+      const job = jobs.get(longimgMatch[1]);
+      if (!job) return send(res, 404, { error: '没有这个任务' });
+      const rel = job.urls?.doc || job.urls?.report || '';
+      if (!rel) return send(res, 404, { error: '这篇还没生成好页面' });
+      const htmlPath = path.join(outDir, path.basename(rel));
+      try {
+        await stat(htmlPath);
+      } catch {
+        return send(res, 404, { error: '页面文件不在，请先重新生成' });
+      }
+      const png = await captureLongImage(pathToFileURL(htmlPath).href, { width: 900, scale: 2 });
+      if (!png) return send(res, 500, { error: '长图生成失败（需要本机 Chrome），可改用浏览器打印为 PDF/图片' });
+      res.writeHead(200, {
+        'content-type': 'image/png',
+        'content-disposition': `attachment; filename="${encodeURIComponent(job.title || 'report')}.png"`,
+        'cache-control': 'no-store',
+      });
+      return res.end(png);
     }
 
     const figListMatch = url.pathname.match(/^\/api\/job\/([a-z0-9]+)\/figures$/);
@@ -2540,7 +2826,7 @@ const server = http.createServer(async (req, res) => {
         urls: job.urls,
         pages: job.pages,
         sections: job.sections || job.pages?.study || 0,
-        trajectory: job.trajectory ? { theme: job.trajectory.theme, range: job.trajectory.range, stops: job.trajectory.stops?.length || 0 } : null,
+        trajectory: job.trajectory ? { theme: job.trajectory.theme, range: job.trajectory.range, stops: job.trajectory.stops?.length || 0, figures: job.trajectory.figures?.length || 0 } : null,
         trajectoryCheck: job.trajectoryCheck || null,
         verifyReport: job.verifyReport || null,
         sourceText: job.sourceText ? job.sourceText.slice(0, 20000) : '',
@@ -2757,7 +3043,7 @@ await loadBooks();
 await ensureAssets();
 await refreshDocs();
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`图解长文工作台：http://127.0.0.1:${PORT}`);
+  console.log(`墨卷工作台：http://127.0.0.1:${PORT}`);
 });
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

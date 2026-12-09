@@ -5,12 +5,41 @@ const REQUIRED = {
   figure: ['type'],
 };
 
+/**
+ * 模型输出的 JSON 常见毛病：中文引号、尾逗号、属性名漏引号、控制字符。
+ * 先严格解析；失败再逐条做保守修复后重试。只动“明显是格式笔误”的地方，不改内容。
+ */
+function repairJSON(s) {
+  let out = s;
+  // 中文/全角引号 → 半角（只在不破坏已有合法字符串的程度上替换：成对的 “”‘’）
+  out = out.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+  // 属性名漏引号：{ definition": 或 , name" : → 统一补成 "name":
+  //   (1) 已有尾引号但缺前引号：definition":
+  out = out.replace(/([{,]\s*)([A-Za-z_][\w-]*)\s*"\s*:/g, '$1"$2":');
+  //   (2) 完全没有引号：name:
+  out = out.replace(/([{,]\s*)([A-Za-z_][\w-]*)\s*:(?!\/\/)/g, '$1"$2":');
+  // 尾逗号：,] 或 ,}
+  out = out.replace(/,\s*([}\]])/g, '$1');
+  // 去掉未转义的裸换行/制表符（在字符串内会导致 parse 失败）
+  out = out.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+  return out;
+}
+
 export function parseJSON(text) {
   const trimmed = String(text).trim();
   const start = trimmed.indexOf('{');
   const end = trimmed.lastIndexOf('}');
   if (start === -1 || end === -1) throw new Error('模型没有返回 JSON');
-  return JSON.parse(trimmed.slice(start, end + 1));
+  const body = trimmed.slice(start, end + 1);
+  try {
+    return JSON.parse(body);
+  } catch {
+    try {
+      return JSON.parse(repairJSON(body));
+    } catch (err) {
+      throw new Error(`JSON 解析失败：${err.message}`);
+    }
+  }
 }
 
 export function assertShape(kind, data) {

@@ -154,7 +154,7 @@ function shell(card, theme, body, { foot = '一条线 · 长卷', kicker = '', m
   return `<div class="card ${card.kind}">
     <div class="top"><span class="kicker">${esc(kicker)}</span><span class="page">${pad(card.no)} / ${pad(card.total)}</span></div>
     <div class="main${mainClass}">${body}</div>
-    <div class="foot"><span>${esc(foot)}</span><span>${esc(card.kind === 'cover' ? '图解长文' : '')}</span></div>
+    <div class="foot"><span>${esc(foot)}</span><span>${esc(card.kind === 'cover' ? '墨卷' : '')}</span></div>
   </div>`;
 }
 
@@ -173,7 +173,7 @@ function coverCard(card, trajectory, plan) {
       <div class="cr-row"><span class="cr-label">路线</span><span class="cr-range">${esc(clip(trajectory.range || '', 22))}</span></div>
       <svg viewBox="0 0 900 64" preserveAspectRatio="xMidYMid meet"><path d="${routePath}" fill="none" stroke="${t.accent}" stroke-width="2.5" stroke-dasharray="6 10" opacity=".55" stroke-linecap="round"/>${route}</svg>
     </div>`;
-  return shell(card, t, body, { kicker: '图解长文', foot: '一条线 · 长卷' });
+  return shell(card, t, body, { kicker: '墨卷', foot: '一条线 · 长卷' });
 }
 
 function routeCard(card, plan) {
@@ -264,7 +264,7 @@ function creditsCard(card, trajectory, plan) {
   const body = `<h2 class="section-title small">这份卡组从哪里来</h2>
     <div class="credits">${sources.map((s) => `<p><b>${esc(s.title || '')}</b>${s.note ? ` ${esc(clip(s.note, 52))}` : ''}</p>`).join('')}</div>
     ${uncertain.length ? `<div class="credits uncertain"><b>待核实</b>${uncertain.map((u) => `<p>${esc(clip(u, 76))}</p>`).join('')}</div>` : ''}`;
-  return shell(card, t, body, { kicker: '尾页', foot: '图解长文' });
+  return shell(card, t, body, { kicker: '尾页', foot: '墨卷' });
 }
 
 function cardHtml(card, trajectory, plan, fontUrl) {

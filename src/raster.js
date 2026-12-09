@@ -126,3 +126,52 @@ export async function screenshotHtml(html, width, height, { scale = 1 } = {}) {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
+
+/**
+ * 整页长图：按给定宽度、整页真实高度截成一张 PNG（用于分享/发媒体）。
+ * 两趟：先用 --dump-dom 把内容高度写进 <title> 量出来，再按「宽 × 实测高」精确截图，
+ * 避免 --screenshot 只截首屏或留大量空白。找不到 Chrome / 失败返回 null。
+ */
+export async function captureLongImage(pageUrl, { width = 900, maxHeight = 40000, scale = 2 } = {}) {
+  const chrome = await findChrome();
+  if (!chrome) return null;
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'longimg-'));
+  const measurePath = path.join(dir, 'measure.html');
+  const pngPath = path.join(dir, 'final.png');
+  const W = Math.max(320, Math.ceil(Number(width) || 900));
+  try {
+    // 测量页：把目标页渲染进固定宽度的容器，页面 onload 后把 scrollHeight 写进 title。
+    const measureHtml = `<!doctype html><html><head><meta charset="utf-8"><title>0</title><style>
+      html,body{margin:0;padding:0;background:#f6f4ee;}
+      #wrap{width:${W}px;}
+      iframe{display:block;border:0;width:${W}px;height:1px;}
+    </style></head><body><div id="wrap">
+    <iframe id="f" src="${pageUrl}" scrolling="no"></iframe>
+    </div>
+    <script>
+      const f=document.getElementById('f');
+      function fit(){try{const d=f.contentDocument;const h=Math.max(d.body.scrollHeight,d.documentElement.scrollHeight);if(h>1){f.style.height=h+'px';document.title=String(h);}}catch(e){document.title='0';}}
+      f.addEventListener('load',()=>{fit();setTimeout(fit,400);setTimeout(fit,1200);setTimeout(fit,2000);});
+    </script></body></html>`;
+    await writeFile(measurePath, measureHtml, 'utf8');
+    const url = pathToFileURL(measurePath).href;
+    const { stdout } = await execFileAsync(
+      chrome,
+      ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files', `--virtual-time-budget=12000`, '--dump-dom', url],
+      { timeout: 60000, maxBuffer: 1024 * 1024 * 8 },
+    );
+    const m = String(stdout).match(/<title>(\d+)<\/title>/);
+    const h = Math.min(maxHeight, Math.max(600, Math.ceil(Number(m?.[1]) || 0) || 3000));
+    // 精确截图：窗口高 = 实测内容高（height 1px 的 iframe 已被脚本撑开）。
+    await execFileAsync(
+      chrome,
+      [...RENDER_FLAGS, `--force-device-scale-factor=${scale}`, `--window-size=${W},${h}`, `--screenshot=${pngPath}`, url],
+      { timeout: 60000, maxBuffer: 1024 * 1024 * 8 },
+    );
+    return await readFile(pngPath);
+  } catch {
+    return null;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}

@@ -10,7 +10,7 @@ folio 是**唯一视觉基准**。本项目不另立一套配色，只做映射�
 
 ## 令牌
 
-代码里的唯一来源是 `src/theme.js`，CSS 里的变量在 `src/print.css`、`web/style.css` 顶部。
+代码里的唯一来源是 `src/theme.js`，CSS 里的变量在 `src/print.css`、`src/webdoc.css` 顶部。工作台 `web/app.css` 是独立的一套令牌，不跟 folio。
 
 | 用途 | 令牌 | 值 |
 | --- | --- | --- |

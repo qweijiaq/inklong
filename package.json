@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test",
+    "ui:guard": "node scripts/ui-guard.mjs",
     "build": "node scripts/build.js",
     "check": "node scripts/check.js && node scripts/check-figure-sync.js && node scripts/quality-bench.js",
     "figures:sync": "node scripts/check-figure-sync.js",
@@ -13,7 +14,9 @@
     "proxy:go": "node tools/opencode-go-proxy.js",
     "pdf": "bash scripts/pdf.sh",
     "pipeline": "node src/pipeline/run.js",
-    "bench": "node scripts/quality-bench.js"
+    "bench": "node scripts/quality-bench.js",
+    "daily:trajectory": "node scripts/daily-trajectory.js",
+    "daily:trajectory:dry": "node scripts/daily-trajectory.js --dry-run"
   },
   "dependencies": {
     "@antv/infographic": "^0.2.20",

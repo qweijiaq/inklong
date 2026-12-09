@@ -11,7 +11,7 @@ import { transcribeAudio } from './asr.js';
 
 /**
  * @param {object} cfg 完整配置（含 apiKey / imageGen.baseUrl / qiniu）
- * @param {{source:'url'|'file', url?:string, filePath?:string, title?:string}} input
+ * @param {{source:'url'|'file', url?:string, filePath?:string, title?:string, useCookies?:boolean}} input
  * @param {(msg:string)=>void} log
  * @returns {Promise<{title:string, transcript:string, sentences:any[], sourceKind:string, platform:string}>}
  */
@@ -29,7 +29,7 @@ export async function avToTranscript(cfg, input, log = () => {}) {
 
     if (input.source === 'url') {
       log('识别平台并抓取…');
-      const got = await fetchFromUrl(input.url, work);
+      const got = await fetchFromUrl(input.url, work, { useCookies: Boolean(input.useCookies) });
       platform = got.platform;
       title = title || got.title || got.platformName || '视频';
       if (got.kind === 'subtitle') {

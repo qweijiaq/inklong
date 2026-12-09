@@ -9,6 +9,8 @@ const state = {
   jobs: [],
   source: 'topic',
   mode: 'trajectory',
+  shelfFilter: 'all',
+  runTimer: null,
 };
 
 const ui = {};
@@ -521,6 +523,35 @@ document.addEventListener('click', (e) => {
   if (btn) openTrajectoryEditor(btn.dataset.editTraj);
 });
 
+async function generateTrajFigures(btn) {
+  const id = btn.dataset.trajFigures;
+  const replace = /重配/.test(btn.textContent);
+  if (replace && !(await uiConfirm('重配会替换当前轨迹里的全部图解（正文不动）。继续？'))) return;
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '配图中…';
+  btn.closest('.row-more')?.removeAttribute('open');
+  try {
+    const res = await api(`/api/job/${id}/trajectory/figures`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: replace ? 'replace' : 'append' }),
+    });
+    uiToast(`已补 ${res.added} 张图解（共 ${res.total} 张，${res.source === 'fallback' ? '结构兜底' : '模型规划'}）`);
+    renderShelf();
+    if (res.url) window.open(res.url, '_blank', 'noopener');
+  } catch (err) {
+    uiToast(err.message, 'error');
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-traj-figures]');
+  if (btn) generateTrajFigures(btn);
+});
+
 let verifyJobId = null;
 let verifyAbort = null;
 let verifyBusy = false;
@@ -684,22 +715,40 @@ function switchTab(name, { push = true } = {}) {
   }
   if (name === 'shelf') renderShelf();
   if (name === 'edit') loadEditor();
+  // 切页签回到顶部：从很长的作品页切到设置，否则会停在半空
+  window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
 $$('.tab').forEach((t) => t.addEventListener('click', () => switchTab(t.dataset.tab)));
+
+// tablist 键盘导航（左右方向键 + Home/End），符合 WAI-ARIA tabs 模式
+$('.tabs')?.addEventListener('keydown', (e) => {
+  const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+  if (!keys.includes(e.key)) return;
+  const tabs = $$('.tabs .tab');
+  const idx = tabs.indexOf(document.activeElement);
+  if (idx < 0) return;
+  e.preventDefault();
+  const next = e.key === 'Home' ? 0
+    : e.key === 'End' ? tabs.length - 1
+    : e.key === 'ArrowRight' ? (idx + 1) % tabs.length
+    : (idx - 1 + tabs.length) % tabs.length;
+  tabs[next].focus();
+  switchTab(tabs[next].dataset.tab);
+});
 
 const MODE_COPY = {
   trajectory: {
     kicker: '一条线',
     title: '先给这条线一个主题',
     action: '先做知识简报',
-    note: '先生成知识简报，确认事实和角度后，再决定站数和配色。不会直接消耗整篇长文的费用。',
+    note: '给出主题，其余交给 AI：自动调研、规划、写稿、配图、成页。中途可随时取消。',
   },
   longform: {
     kicker: '一篇长文',
     title: '先给这篇长文一个主题',
     action: '先做长文简报',
-    note: '先生成简报，确认后用视觉提纲展开成 6–12 节的长文。',
+    note: '给出主题，其余交给 AI：自动调研、提纲、写稿、配图、成页。中途可随时取消。',
   },
   text: {
     kicker: '从文本开始',
@@ -711,7 +760,7 @@ const MODE_COPY = {
     kicker: '音视频',
     title: '把一段音视频变成精读报告',
     action: '',
-    note: '先取材转写成文字稿（链接会自动抓字幕或音频转写），确认后再生成为精读报告。需要七牛与百炼转写配置。',
+    note: '先自动转写成文字稿（链接会自动抓字幕或音频），再生成精读报告。需要七牛与百炼转写配置。',
   },
 };
 
@@ -719,7 +768,11 @@ function setMode(mode, { scroll = false } = {}) {
   const copy = MODE_COPY[mode] || MODE_COPY.trajectory;
   state.mode = mode;
   state.source = mode === 'text' ? 'text' : mode === 'av' ? 'av' : 'topic';
-  $$('.mode-card').forEach((card) => card.classList.toggle('active', card.dataset.mode === mode));
+  $$('.mode-card').forEach((card) => {
+    const active = card.dataset.mode === mode;
+    card.classList.toggle('active', active);
+    card.setAttribute('aria-pressed', String(active));
+  });
   $('#src-builtin').hidden = true;
   $('#src-topic').hidden = mode !== 'topic' && mode !== 'trajectory' && mode !== 'longform';
   $('#src-text').hidden = mode !== 'text';
@@ -730,7 +783,7 @@ function setMode(mode, { scroll = false } = {}) {
   $('#composer-title').textContent = copy.title;
   $('#composer-note').textContent = copy.note;
   if (mode !== 'text' && mode !== 'av') {
-    $('#start-topic').textContent = copy.action;
+    $('#start-topic').textContent = '开始生成';
     $('#topic-sections').value = mode === 'longform' ? '8' : '12';
     $('#field-theme').hidden = mode !== 'trajectory';
     $('#field-sections').hidden = mode !== 'longform';
@@ -858,7 +911,8 @@ async function loadState() {
   $('#apikey').placeholder = data.config.hasKey ? '已保存，留空不修改' : data.config.keyHint || 'sk-...';
   $('#folio-baseurl').value = data.config.folioBaseUrl || '';
   $('#folio-mode').value = data.config.folioMode === 'book' ? 'book' : 'series';
-  $('#figure-style').value = data.config.figureStyle || 'standard';
+  if ($('#figure-style')) $('#figure-style').value = data.config.figureStyle || 'standard';
+  if ($('#with-figures')) $('#with-figures').checked = data.config.figureStyle !== 'none';
   $('#visual-review').value = data.config.visualReview || 'off';
   $('#vision-model').value = data.config.visionModel || '';
   $('#review-state').textContent = data.config.visualReview === 'off' || !data.config.visualReview
@@ -886,6 +940,7 @@ async function loadState() {
   $('#qiniu-domain').value = q.domain || '';
   $('#qiniu-prefix').value = q.prefix || 'trajectory';
 
+  paintConfigPills(data.config);
   updateGenerateState();
   renderShelf();
   showDraftBanner(data.jobs || []);
@@ -939,6 +994,27 @@ function showDraftBanner(jobs) {
   });
 }
 
+function paintConfigPills(cfg) {
+  const set = (id, text, tone = '') => {
+    const el = $(`#${id}`);
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle('is-on', tone === 'on');
+    el.classList.toggle('is-warn', tone === 'warn');
+  };
+  if (!cfg) return;
+  set('model-pill', cfg.hasKey || cfg.provider === 'ollama' ? '可生成' : '缺 key', cfg.hasKey || cfg.provider === 'ollama' ? 'on' : 'warn');
+  const ig = cfg.imageGen || {};
+  set('imagegen-pill', ig.ready ? '已启用' : ig.model ? '缺 key' : '未启用', ig.ready ? 'on' : ig.model ? 'warn' : '');
+  set(
+    'review-pill',
+    !cfg.visualReview || cfg.visualReview === 'off' ? '关闭' : cfg.visualReview === 'auto' ? '自动' : '强制',
+    !cfg.visualReview || cfg.visualReview === 'off' ? '' : 'on',
+  );
+  const q = cfg.qiniu || {};
+  set('qiniu-pill', q.hasAccessKey && q.hasSecretKey && q.bucket ? '已配置' : '未配置', q.hasAccessKey && q.hasSecretKey && q.bucket ? 'on' : '');
+}
+
 async function saveConfig() {
   const p = providerById(ui.provider._value());
   const model = p.id === 'custom' ? $('#model-custom').value.trim() : ui.model._value();
@@ -979,6 +1055,7 @@ async function saveConfig() {
   $('#folio-token').value = '';
   $('#folio-token').placeholder = state.config?.hasFolioToken ? '已保存，留空不修改' : '登录 folio 后从浏览器本地存储复制 token';
   updateModelHint();
+  paintConfigPills(state.config);
   $('#setup-msg').textContent = '已保存。key 与 token 只存在本机的 .data/config.json。';
 }
 
@@ -1013,6 +1090,7 @@ $('#qiniu-save').addEventListener('click', async () => {
     $('#qiniu-ak').placeholder = res.config.qiniu.hasAccessKey ? '已保存，留空不修改' : '七牛 AccessKey';
     $('#qiniu-sk').placeholder = res.config.qiniu.hasSecretKey ? '已保存，留空不修改' : '七牛 SecretKey';
     msg.textContent = '七牛配置已保存。';
+    paintConfigPills(res.config);
   } catch (err) {
     msg.textContent = err.message;
   }
@@ -1036,9 +1114,15 @@ async function publishToQiniu(id, btn) {
     const res = await api(`/api/job/${id}/publish/qiniu`, { method: 'POST' });
     try { await navigator.clipboard.writeText(res.url); } catch {}
     // 有登记到 folio 时把结果显示出来：用户能一眼知道作品墙里也有了这张卡。
-    if (res.folio?.ok) uiToast(res.folio.updated ? '已发布，并更新了作品墙卡片' : '已发布，并登记到作品墙');
-    else if (res.folio && !res.folio.skipped) uiAlert(`已发布到七牛，但登记作品墙失败：${res.folio.error}`);
-    else uiToast('已发布，链接已复制');
+    if (res.folio?.ok && res.folio.readableOk === false) {
+      uiAlert('已发布到七牛，卡片也写进了作品墙，但这个频道目前在 folio 那边读不出来（列表接口报错）。链接仍可直接打开，建议去 folio 后台看一眼频道的读取。');
+    } else if (res.folio?.ok) {
+      uiToast(res.folio.updated ? '已发布，并更新了作品墙卡片' : '已发布，并登记到作品墙');
+    } else if (res.folio && !res.folio.skipped) {
+      uiAlert(`已发布到七牛，但登记作品墙失败：${res.folio.error}`);
+    } else {
+      uiToast('已发布，链接已复制');
+    }
     openExternal(res.url);
     renderShelf();
   } catch (err) {
@@ -1130,6 +1214,7 @@ if (imageGenSave) {
       $('#imagegen-state').textContent = ig.ready
         ? `已保存并启用：${ig.model || '默认生图模型'}。场景图会走生图。`
         : '已保存，但还没填全（需要 key 和模型）——场景图仍用手绘 SVG。';
+      paintConfigPills(data.config);
     } catch (err) {
       $('#imagegen-state').textContent = `保存失败：${err.message}`;
     } finally {
@@ -1221,6 +1306,7 @@ if (reviewSave) {
       $('#review-state').textContent = vr === 'off'
         ? '已保存：视觉审稿关闭。'
         : `已保存：${vr === 'auto' ? '自动' : '强制'}${data.config.visionModel ? '，视觉模型 ' + data.config.visionModel : '，用当前模型'}。`;
+      paintConfigPills(data.config);
     } catch (err) {
       $('#review-state').textContent = `保存失败：${err.message}`;
     } finally {
@@ -1451,6 +1537,30 @@ $('#file').addEventListener('change', async (e) => {
     btn.textContent = btnLabel;
   }
 });
+
+// 轻量分段选择：data-target 指向被代理的原生 select（保持 value/change 语义）
+function bindSegmented(root = document) {
+  root.querySelectorAll('.segmented[data-target]').forEach((seg) => {
+    if (seg.dataset.bound) return;
+    seg.dataset.bound = '1';
+    const select = document.getElementById(seg.dataset.target);
+    if (!select) return;
+    const sync = () => {
+      seg.querySelectorAll('[data-value]').forEach((b) => {
+        b.setAttribute('aria-checked', String(b.dataset.value === select.value));
+      });
+    };
+    seg.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-value]');
+      if (!btn) return;
+      select.value = btn.dataset.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      sync();
+    });
+    select.addEventListener('change', sync);
+    sync();
+  });
+}
 
 function showLog(lines) {
   const el = $('#log');
@@ -1743,6 +1853,7 @@ function showTrajectoryResult(job, title) {
       <div class="ver-item">
         <div class="ver-name">长图轨迹<span>${job.sections || 0} 站</span></div>
         ${url ? `<button class="primary" data-open="${escText(url)}">打开长图</button>` : ''}
+        ${qiniuHref ? `<button class="ghost" data-copy="${escText(qiniuHref)}">复制链接</button>` : ''}
         ${qiniuHref ? `<a class="text-btn" href="${escText(qiniuHref)}" target="_blank" rel="noopener">七牛链接</a>` : ''}
       </div>
     </div>
@@ -1763,6 +1874,18 @@ function showTrajectoryResult(job, title) {
     b.addEventListener('click', () => {
       const href = safeHref(b.dataset.open);
       if (href) window.open(href, '_blank', 'noopener');
+    }),
+  );
+  box.querySelectorAll('[data-copy]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      const href = safeHref(b.dataset.copy);
+      if (!href) return;
+      try {
+        await navigator.clipboard.writeText(href);
+        uiToast('链接已复制');
+      } catch {
+        uiAlert(href);
+      }
     }),
   );
   box.querySelectorAll('[data-export-traj]').forEach((b) =>
@@ -1819,6 +1942,7 @@ function showResult(job, title) {
       <button data-regen="all" class="ghost">重新生成</button>
       <button data-export="${job.id}">导出网页包</button>
       <button data-publish-qiniu="${job.id}">发布到七牛</button>
+      ${safeHref(job.qiniuUrl) ? `<button class="ghost" data-copy="${escText(safeHref(job.qiniuUrl))}">复制链接</button>` : ''}
       ${safeHref(job.qiniuUrl) ? `<a class="text-btn" href="${escText(safeHref(job.qiniuUrl))}" target="_blank" rel="noopener">七牛链接</a>` : ''}
     </div>
     ${job.review && (!job.review.ok || job.review.missing?.length || job.review.wrong?.length) ? `<div class="review">
@@ -1839,6 +1963,18 @@ function showResult(job, title) {
     b.addEventListener('click', () => {
       const href = safeHref(b.dataset.open);
       if (href) window.open(href, '_blank', 'noopener');
+    }),
+  );
+  box.querySelectorAll('[data-copy]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      const href = safeHref(b.dataset.copy);
+      if (!href) return;
+      try {
+        await navigator.clipboard.writeText(href);
+        uiToast('链接已复制');
+      } catch {
+        uiAlert(href);
+      }
     }),
   );
   box.querySelectorAll('[data-export]').forEach((b) =>
@@ -1889,19 +2025,41 @@ function pollBook(bookId, title = '') {
   return p;
 }
 
+function fmtElapsed(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(s / 60);
+  return m > 0 ? `${m}:${String(s % 60).padStart(2, '0')}` : `${s} 秒`;
+}
+
 function showRunning(target, kind, title) {
   const box = $('#result');
   box.hidden = false;
   const name = escText(target.title || title || '未命名');
-  box.innerHTML = `<h3>《${name}》${kind === 'book' ? '正在生成长文' : '正在生成'}</h3>
-    <p class="hint" id="run-stage">${
-      kind === 'book'
-        ? `第 ${(target.current || 0) + 1}/${Array.isArray(target.chapters) ? target.chapters.length : target.chapters || target.total || '?'} 篇${target.stage ? ` · ${escText(target.stage)}` : ''}`
-        : escText(target.stage || '准备') + (target.progress?.total ? ` · ${target.progress.done || 0}/${target.progress.total} 张图` : '')
-    }</p>
+  const isBook = kind === 'book';
+  const total = Array.isArray(target.chapters) ? target.chapters.length : target.chapters || target.total || 0;
+  const cur = (target.current || 0) + (isBook ? 1 : 0);
+  box.innerHTML = `<div class="run-head"><span class="run-dot" aria-hidden="true"></span><h3>${isBook ? `正在生成《${name}》` : `《${name}》生成中`}</h3></div>
+    <p class="hint" id="run-stage">${escText(target.stage || '准备')}${isBook && total ? ` · 第 ${Math.min(cur || 1, total)}/${total} 篇` : ''}</p>
+    <div class="run-meta">
+      <span id="run-progress">${target.progress?.total ? `${target.progress.done || 0}/${target.progress.total} 张图` : '正在准备…'}</span>
+      <span class="run-timer" id="run-timer">0 秒</span>
+    </div>
+    <div class="run-bar is-indeterminate" role="progressbar" aria-label="生成进度"><i id="run-bar-fill"></i></div>
     <p class="hint">可以离开这个标签页，作品里会保留进度。</p>
-    <div class="row"><button id="cancel-run">取消</button></div>`;
+    <div class="row"><button id="cancel-run" class="ghost">取消这次生成</button></div>`;
   revealResult();
+
+  // 计时器：展示真实等待时长，避免「是不是卡住了」的焦虑
+  const startedAt = Date.now();
+  clearInterval(state.runTimer);
+  const tick = () => {
+    const el = $('#run-timer');
+    if (!el) { clearInterval(state.runTimer); return; }
+    el.textContent = `已用 ${fmtElapsed(Date.now() - startedAt)}`;
+  };
+  tick();
+  state.runTimer = setInterval(tick, 1000);
+
   // 刷新页面后重新进来时，进度面板必须自己续上轮询，否则一直停在旧阶段。
   setTimeout(() => {
     if (kind === 'book') {
@@ -1919,10 +2077,28 @@ function showRunning(target, kind, title) {
       btn.textContent = '已请求取消';
     } catch (err) {
       btn.disabled = false;
-      btn.textContent = '取消';
+      btn.textContent = '取消这次生成';
       uiToast(err.message, 'error');
     }
   });
+}
+
+// 运行中的阶段条：有 total 就按张数推进，否则走不确定动画
+function paintRunProgress(job) {
+  const bar = $('#run-bar-fill');
+  if (!bar) return;
+  const wrap = bar.parentElement;
+  const done = job.progress?.done || 0;
+  const total = job.progress?.total || 0;
+  if (total > 0) {
+    wrap.classList.remove('is-indeterminate');
+    const pct = Math.min(100, Math.max(6, Math.round((done / total) * 100)));
+    bar.style.width = `${pct}%`;
+    const label = $('#run-progress');
+    if (label) label.textContent = `画图 ${done}/${total}`;
+  } else {
+    wrap.classList.add('is-indeterminate');
+  }
 }
 
 async function pollJobInner(id, title) {
@@ -1945,6 +2121,7 @@ async function pollJobInner(id, title) {
       const progress = job.progress?.total ? ` · ${job.progress.done || 0}/${job.progress.total} 张图` : '';
       stageEl.textContent = `${job.stage || '生成中'}${progress}`;
     }
+    paintRunProgress(job);
     if (job.status === 'done') {
       const finalTitle = job.title || title;
       state.jobs.unshift({ id, status: 'done', urls: job.urls, sections: job.sections, pages: job.pages, output: job.output, title: finalTitle });
@@ -1974,6 +2151,8 @@ async function pollJobInner(id, title) {
 }
 
 function showTopicBrief(job) {
+  clearInterval(state.runTimer);
+  state.runTimer = null;
   const box = $('#result');
   box.hidden = false;
   const brief = job.brief || {};
@@ -2107,6 +2286,8 @@ function showTopicBrief(job) {
 }
 
 function showOutline(job, title) {
+  clearInterval(state.runTimer);
+  state.runTimer = null;
   const box = $('#result');
   box.hidden = false;
   const blocks = job.blocks || [];
@@ -2194,13 +2375,26 @@ function showOutline(job, title) {
 }
 
 function showError(job, title) {
+  clearInterval(state.runTimer);
+  state.runTimer = null;
   const box = $('#result');
   box.hidden = false;
   const cancelled = job.stage === '已取消' || /取消/.test(job.error || '');
-  box.innerHTML = `<h3>${cancelled ? '已取消' : '生成中断了'}</h3>
+  box.innerHTML = `<div class="run-head"><span class="run-dot is-off" aria-hidden="true"></span><h3>${cancelled ? '已取消' : '生成中断了'}</h3></div>
     <p class="hint">${escText(job.error || '未知错误')}</p>
     <p class="hint">已经完成的部分都存下来了（理解、讲稿、画好的图）。点「从断点继续」只会补没做完的，不会重新消耗前面的 token。</p>
-    <div class="row"><button class="primary" id="resume-job">从断点继续</button></div>`;
+    <div class="row">
+      <button class="primary" id="resume-job">从断点继续</button>
+      ${job.error ? `<button class="ghost" id="copy-error">复制错误信息</button>` : ''}
+    </div>`;
+  $('#copy-error')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(job.error || '');
+      uiToast('错误信息已复制');
+    } catch {
+      uiAlert(job.error || '');
+    }
+  });
   const btn = $('#resume-job');
   btn.addEventListener('click', async () => {
     btn.disabled = true;
@@ -2254,21 +2448,54 @@ $('#generate').addEventListener('click', async () => {
 
 // 音视频取材/转写/生成报告
 let avState = { file: null, sourceMeta: null };
-$('#av-file-btn').addEventListener('click', () => $('#av-file').click());
-$('#av-file').addEventListener('change', (e) => {
-  const f = e.target.files?.[0];
-  avState.file = f || null;
-  $('#av-file-name').textContent = f ? `${f.name}（${Math.round(f.size / 1024 / 1024)}MB）` : '或选择一个本地音视频文件';
-  if (f) $('#av-url').value = ''; // 文件优先，清链接避免歧义
+const avDrop = $('#av-dropzone');
+const pickAvFile = (f) => {
+  if (!f) return;
+  avState.file = f;
+  const mb = f.size / 1024 / 1024;
+  const size = mb >= 1 ? `${Math.round(mb)}MB` : `${Math.max(1, Math.round(f.size / 1024))}KB`;
+  $('#av-file-name').textContent = `${f.name} · ${size}`;
+  if (avDrop) avDrop.classList.add('has-file');
+  $('#av-url').value = ''; // 文件优先，清链接避免歧义
+};
+$('#av-file-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  $('#av-file').click();
 });
-$('#av-transcribe').addEventListener('click', async () => {
-  const btn = $('#av-transcribe');
-  const msg = $('#av-msg');
+if (avDrop) {
+  avDrop.addEventListener('click', () => $('#av-file').click());
+  avDrop.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      $('#av-file').click();
+    }
+  });
+  for (const type of ['dragenter', 'dragover']) {
+    avDrop.addEventListener(type, (e) => {
+      e.preventDefault();
+      avDrop.classList.add('is-drag');
+    });
+  }
+  for (const type of ['dragleave', 'dragend']) {
+    avDrop.addEventListener(type, () => avDrop.classList.remove('is-drag'));
+  }
+  avDrop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    avDrop.classList.remove('is-drag');
+    const f = e.dataTransfer?.files?.[0];
+    if (f) pickAvFile(f);
+  });
+}
+$('#av-file').addEventListener('change', (e) => {
+  pickAvFile(e.target.files?.[0] || null);
+});
+async function runAVTranscribe(btn, msg, { silent = false } = {}) {
   const url = $('#av-url').value.trim();
   if (!avState.file && !url) {
-    uiToast('先上传音视频，或粘贴视频链接。', 'error');
-    return;
+    if (!silent) uiToast('先上传音视频，或粘贴视频链接。', 'error');
+    throw new Error('先上传音视频，或粘贴视频链接。');
   }
+  const label = btn.textContent;
   btn.disabled = true;
   btn.textContent = '取材中…';
   msg.textContent = '开始取材…';
@@ -2278,10 +2505,7 @@ $('#av-transcribe').addEventListener('click', async () => {
       msg.textContent = '上传中…';
       res = await apiBlob('/api/av', {
         method: 'POST',
-        headers: {
-          'content-type': 'application/octet-stream',
-          'x-file-name': encodeURIComponent(avState.file.name),
-        },
+        headers: { 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(avState.file.name) },
         body: avState.file,
       }).then((r) => r.json());
     } else {
@@ -2295,29 +2519,49 @@ $('#av-transcribe').addEventListener('click', async () => {
     $('#av-transcript').value = res.transcript || '';
     if (res.title && !$('#av-title').value.trim()) $('#av-title').value = res.title;
     avState.sourceMeta = { platformName: res.platform || '', url: url || '' };
-    msg.textContent = `转写完成：${(res.transcript || '').length} 字${res.sourceKind === 'subtitle' ? '（来自字幕）' : '（语音转写）'}。可修改后生成报告。`;
+    msg.textContent = `转写完成：${(res.transcript || '').length} 字${res.sourceKind === 'subtitle' ? '（来自字幕）' : '（语音转写）'}。`;
     renderAVLog(res.log);
+    return res;
   } catch (err) {
     msg.textContent = `失败：${err.message}`;
-    uiToast(err.message, 'error');
+    if (url && !avState.file) {
+      const box = $('#av-cookie-fallback');
+      if (box) {
+        box.classList.add('is-recommended');
+        box.open = true;
+        const note = $('#av-cookie-note');
+        if (note) note.textContent = `抓取失败：${err.message}。最稳的办法是在 App 里保存视频后上传文件；程序已自动试过本机浏览器登录态。`;
+        box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+    if (!silent) uiToast(err.message, 'error');
+    throw err;
   } finally {
     btn.disabled = false;
-    btn.textContent = '重新取材转写';
+    btn.textContent = label;
   }
+}
+
+$('#av-transcribe').addEventListener('click', async () => {
+  try { await runAVTranscribe($('#av-transcribe'), $('#av-msg')); } catch { /* 已提示 */ }
 });
 $('#av-generate').addEventListener('click', async () => {
   const btn = $('#av-generate');
-  const text = $('#av-transcript').value.trim();
-  if (text.length < 50) {
-    uiToast('转写稿太短，至少 50 字。', 'error');
-    return;
-  }
   btn.disabled = true;
   btn.textContent = '生成中…';
   $('#av-gen-msg').textContent = '准备中…';
   try {
     await saveConfig().catch(() => {});
+    // 一键：转写稿为空时，先自动取材转写。
+    let text = $('#av-transcript').value.trim();
+    if (text.length < 50) {
+      $('#av-gen-msg').textContent = '先取材转写…';
+      const tr = await runAVTranscribe($('#av-generate'), $('#av-gen-msg'), { silent: true });
+      text = (tr.transcript || '').trim();
+    }
+    if (text.length < 50) throw new Error('转写稿太短，换个来源或直接上传文件试试。');
     const title = $('#av-title').value.trim() || '阅读报告';
+    const useFigs = Boolean($('#with-figures')?.checked);
     const res = await api('/api/generate', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -2325,9 +2569,9 @@ $('#av-generate').addEventListener('click', async () => {
         source: 'av',
         title,
         text,
-        style: $('#figure-style')?.value || 'standard',
+        style: 'standard',
         output: 'report',
-        reportMode: ['brief', 'text'].includes($('#av-mode').value) ? $('#av-mode').value : 'standard',
+        reportMode: useFigs ? (['brief'].includes($('#av-mode')?.value) ? 'brief' : 'standard') : 'text',
         sourceMeta: avState.sourceMeta,
       }),
     });
@@ -2340,7 +2584,7 @@ $('#av-generate').addEventListener('click', async () => {
     uiToast(err.message, 'error');
   } finally {
     btn.disabled = false;
-    btn.textContent = '用这份转写稿生成报告';
+    btn.textContent = '一键生成报告';
   }
 });
 function renderAVLog(log) {
@@ -2357,9 +2601,9 @@ $('#start-topic').addEventListener('click', async () => {
   }
   const btn = $('#start-topic');
   btn.disabled = true;
-  btn.textContent = '调研中…';
+  btn.textContent = '生成中…';
   $('#result').hidden = true;
-  showLog(['准备知识简报…']);
+  showLog(['准备生成…']);
   try {
     await saveConfig().catch(() => {});
     const res = await api('/api/topic', {
@@ -2372,7 +2616,11 @@ $('#start-topic').addEventListener('click', async () => {
         sectionCount: Number($('#topic-sections').value) || 8,
         theme: $('#topic-theme')?.value || 'terracotta',
         sourceText: $('#topic-source').value.trim(),
-        style: $('#figure-style')?.value || 'standard',
+        style: 'standard',
+        // 一键：AI 决定提纲，中途不停；是否配图由开关决定。
+        auto: true,
+        autoKind: state.mode === 'trajectory' ? 'trajectory' : 'longform',
+        withFigures: Boolean($('#with-figures')?.checked),
       }),
     });
     showRunning({ id: res.jobId, title: topic, stage: '调研主题' }, 'job', topic);
@@ -2382,7 +2630,7 @@ $('#start-topic').addEventListener('click', async () => {
     uiToast(err.message, 'error');
   } finally {
     btn.disabled = false;
-    btn.textContent = '先做知识简报';
+    btn.textContent = '开始生成';
   }
 });
 
@@ -2608,7 +2856,7 @@ async function loadEditor(jobId) {
   renderEditorBlocks(job, loaded.content, loaded.figs);
   const duplicatesDone = await loadEditorDuplicates(gen);
   if (!duplicatesDone) return;
-  setPreview(job.urls?.study || job.url);
+  setPreview(job.urls?.study || job.urls?.doc || job.url);
 }
 
 // 拉取正文与插图数据，并设置编辑器状态（含跨篇重复所需上下文）。
@@ -2625,7 +2873,7 @@ async function loadEditorContent(job, gen) {
     return null;
   }
   state.editingJob = job.id;
-  state.editingUrl = job.urls?.study || job.url;
+  state.editingUrl = job.urls?.study || job.urls?.doc || job.url;
   state.dirty = false;
   $('#save-all').textContent = '保存并重排';
   await fillEditTargets(job.id);
@@ -2853,6 +3101,8 @@ async function saveEditor() {
 }
 
 function revealResult() {
+  clearInterval(state.runTimer);
+  state.runTimer = null;
   const box = $('#result');
   if (box) setTimeout(() => box.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
 }
@@ -2877,6 +3127,7 @@ function shelfActions(it) {
       : '';
   const edit = it.trajectory
     ? [`<button class="mini" data-edit-traj="${id}">编辑站点</button>`,
+       `<button class="mini" data-traj-figures="${id}">${it.figureCount ? '重配图解' : '补配图解'}</button>`,
        `<button class="mini" data-verify="${id}">核查事实</button>`]
     : it.book
       ? []
@@ -2925,6 +3176,7 @@ function shelfJobItems(data) {
           versionKey: String(j.title || '未命名').trim(), // 同标题视为同一作品的不同版本
           created: j.created || 0,
           trajectory: isTraj,
+          figureCount: isTraj ? (j.figureCount || 0) : 0,
           group: parentBook ? `《${parentBook.title}》` : '',
           parentBookId: parentBook?.id || '',
           bookOrder: parentBook?.chapterJobs?.findIndex((c) => c.id === j.id) ?? 999,
@@ -3044,11 +3296,9 @@ function shelfItemCard(it) {
             <button class="mini" data-resume="${it.id}">继续</button>
           </li>`
     : `<li>
-            <span class="name">${escText(it.title)}${it.group ? `<span class="meta"> · ${escText(it.group)}</span>` : ''}${(it.versions && it.versions.length > 1) ? `<span class="ver-badge">${it.versions.length} 个版本</span>` : ''}</span>
+            <span class="name">${it.url && safeHref(it.url) ? `<a class="name-link" href="${escText(safeHref(it.url))}" target="_blank" rel="noopener">${escText(it.title)}</a>` : escText(it.title)}${it.group ? `<span class="meta"> · ${escText(it.group)}</span>` : ''}${(it.versions && it.versions.length > 1) ? `<span class="ver-badge">${it.versions.length} 个版本</span>` : ''}</span>
             <span class="meta">${escText(it.pages)}</span>
-            <span class="tag done">${escText(it.tag)}</span>
-            ${it.url && safeHref(it.url) ? `<a class="open-work" href="${escText(safeHref(it.url))}" target="_blank" rel="noopener">打开</a>` : ''}
-            ${it.qiniuUrl && safeHref(it.qiniuUrl) ? `<a class="open-work" href="${escText(safeHref(it.qiniuUrl))}" target="_blank" rel="noopener">七牛链接</a>` : ''}
+            ${it.qiniuUrl && safeHref(it.qiniuUrl) ? `<a class="open-work is-quiet" href="${escText(safeHref(it.qiniuUrl))}" target="_blank" rel="noopener">七牛链接</a>` : ''}
             ${
               it.id
                 ? shelfActions(it)
@@ -3214,62 +3464,102 @@ function bindShelfEvents() {
   on('[data-resume]', shelfResumeClick);
 }
 
+const SHELF_SECTIONS = [
+  { key: 'report', label: '阅读报告' },
+  { key: 'longform', label: '网页长文' },
+  { key: 'trajectory', label: '长图轨迹' },
+  { key: 'chapter', label: '合集篇章' },
+  { key: 'book', label: '合集与示例' },
+  { key: 'pending', label: '进行中 / 待处理' },
+];
+
+const FILTER_TO_SECTIONS = {
+  all: null,
+  report: ['report'],
+  longform: ['longform'],
+  trajectory: ['trajectory'],
+  book: ['book', 'chapter'],
+  pending: ['pending'],
+};
+
+function shelfBucketOf(it) {
+  if (it.kind) return it.kind;
+  return it.book || it.tag === '示例' || it.tag === '文件' ? 'book' : 'pending';
+}
+
+function setShelfFilter(filter) {
+  state.shelfFilter = filter;
+  $$('.shelf-filters .chip').forEach((b) => {
+    const on = b.dataset.filter === filter;
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  renderShelf();
+}
+
 async function renderShelf() {
+  const shelfEl = $('#shelf');
+  // 首次进入或空架子时给骨架，避免切过来是一片空白
+  if (shelfEl && !shelfEl.dataset.loaded) {
+    shelfEl.innerHTML = '<li class="shelf-empty"><span class="hint">读取作品中…</span></li>';
+  }
   const data = await api('/api/state').catch(() => null);
   if (!data) return;
+  shelfEl.dataset.loaded = '1';
 
   const jobItems = shelfJobItems(data);
   const all = [...shelfBookItems(data), ...jobItems, ...shelfFileItems(data, jobItems)];
   const filtered = filterShelfItems(all);
+  const countEl = $('#shelf-count');
 
   if (filtered.length === 0) {
-    $('#shelf').innerHTML = `<li><span class="hint">${
-      all.length === 0 ? '还没有生成过内容。去「生成」页上传文本，或打开一篇示例长文。' : '没有匹配的长文。'
+    if (countEl) countEl.textContent = '0 件';
+    const hasQuery = Boolean(String(state.shelfQuery || '').trim());
+    $('#shelf').innerHTML = `<li class="shelf-empty"><span class="hint">${
+      all.length === 0
+        ? '还没有生成过内容。去「创作」页给一个主题，或在「从文本开始」里贴一段文字。'
+        : hasQuery
+          ? `没有匹配「${escText(String(state.shelfQuery).trim())}」的作品。`
+          : '这个分类下还没有作品。'
     }</span></li>`;
     return;
   }
 
   // 同标题、同类型的已完成作品聚成一组，只展示最新版，其余折叠为历史版本。
   const groupsByKey = new Map();
-  const sections = [
-    { key: 'report', label: '阅读报告' },
-    { key: 'longform', label: '网页长文' },
-    { key: 'trajectory', label: '长图轨迹' },
-    { key: 'chapter', label: '合集篇章' },
-    { key: 'book', label: '合集与示例' },
-    { key: 'pending', label: '进行中 / 待处理' },
-  ];
-  const buckets = Object.fromEntries(sections.map((s) => [s.key, []]));
+  const buckets = Object.fromEntries(SHELF_SECTIONS.map((s) => [s.key, []]));
   for (const it of filtered) {
-    const verKey = it.versionKey ? `${it.kind}::${it.versionKey}` : '';
-    if (verKey) {
-      if (!groupsByKey.has(verKey)) groupsByKey.set(verKey, []);
-      groupsByKey.get(verKey).push(it);
-    }
+    if (!it.versionKey) continue;
+    const verKey = `${it.kind}::${it.versionKey}`;
+    if (!groupsByKey.has(verKey)) groupsByKey.set(verKey, []);
+    groupsByKey.get(verKey).push(it);
   }
   const emitted = new Set();
   for (const it of filtered) {
-    const verKey = it.versionKey ? `${it.kind}::${it.versionKey}` : '';
     if (!it.kind) {
-      // 状态类 / 合集 / 示例 / 文件：直接归桶
-      const k = it.book ? 'book' : it.files || it.tag === '示例' || it.tag === '文件' ? 'book' : 'pending';
-      buckets[k].push(it);
+      buckets[shelfBucketOf(it)].push(it);
       continue;
     }
+    const verKey = `${it.kind}::${it.versionKey}`;
     if (emitted.has(verKey)) continue; // 同组只出一次（携带所有版本）
     emitted.add(verKey);
     const versions = (groupsByKey.get(verKey) || [it]).sort((a, b) => (b.created || 0) - (a.created || 0));
     buckets[it.kind].push({ ...it, versions });
   }
 
+  const allowed = FILTER_TO_SECTIONS[state.shelfFilter];
   let html = '';
-  for (const sec of sections) {
+  let shown = 0;
+  for (const sec of SHELF_SECTIONS) {
+    if (allowed && !allowed.includes(sec.key)) continue;
     const list = buckets[sec.key];
     if (!list || list.length === 0) continue;
+    shown += list.length;
     html += `<li class="shelf-group-head"><span>${escText(sec.label)}</span><i>${list.length}</i></li>`;
     html += list.map((it) => shelfItemCard(it)).join('');
   }
   $('#shelf').innerHTML = html;
+  if (countEl) countEl.textContent = `${shown} 件`;
 
   bindShelfEvents();
 }
@@ -3280,6 +3570,11 @@ $('#shelf-search')?.addEventListener('input', (e) => {
   state.shelfQuery = e.target.value;
   clearTimeout(state.shelfTimer);
   state.shelfTimer = setTimeout(() => renderShelf(), 180);
+});
+
+$('.shelf-filters')?.addEventListener('click', (e) => {
+  const chip = e.target.closest('.chip[data-filter]');
+  if (chip) setShelfFilter(chip.dataset.filter);
 });
 
 $('#figure-style')?.addEventListener('change', (e) => {
@@ -3295,6 +3590,14 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (currentTabName() !== 'edit') return;
     if (state.editingJob && !$('#save-all').disabled) $('#save-all').click();
+  }
+  if (e.key === 'Escape') {
+    // 关闭展开中的「更多」菜单，焦点回到它的 summary
+    const open = document.querySelector('.row-more[open]');
+    if (open) {
+      open.open = false;
+      open.querySelector('summary')?.focus();
+    }
   }
 });
 
@@ -3492,6 +3795,7 @@ $('#shelf').addEventListener('click', (e) => {
 
 bindTrajectoryEditor();
 bindVerifyPanel();
+bindSegmented();
 setMode('trajectory');
 
 function showStartupError(err) {

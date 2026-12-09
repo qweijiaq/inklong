@@ -31,6 +31,46 @@ export function detectPlatform(url) {
 
 const PLATFORM_NAME = { bilibili: 'B站', youtube: 'YouTube', douyin: '抖音', xiaohongshu: '小红书', generic: '链接' };
 
+// 短链域名：yt-dlp 会把 xhslink 跟随到 login 页，必须先手动解析到真实笔记 URL。
+const SHORTLINK_HOSTS = /(^|\.)(xhslink\.com|b23\.tv|t\.cn|v\.douyin\.com)$/i;
+
+/**
+ * 把短链展开成真实 URL。只跟随重定向拿到 Location，不下载内容。
+ * 抖音/小红书这类短链常 302 到带 xsec_token 的笔记页；解析不到就原样返回。
+ */
+export async function expandShortUrl(rawUrl) {
+  let host = '';
+  try {
+    host = new URL(rawUrl).hostname;
+  } catch {
+    return rawUrl;
+  }
+  if (!SHORTLINK_HOSTS.test(host)) return rawUrl;
+  for (let i = 0; i < 5; i += 1) {
+    try {
+      const res = await fetch(rawUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'user-agent':
+            'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+        },
+        signal: AbortSignal.timeout(15000),
+      });
+      const loc = res.headers.get('location');
+      if (!loc) return rawUrl;
+      const next = new URL(loc, rawUrl).toString();
+      // 跟随到 login 页就没必要再跟，退回上一层的真实笔记地址
+      if (/\/login\b/i.test(next)) return rawUrl;
+      if (!SHORTLINK_HOSTS.test(new URL(next).hostname)) return next;
+      rawUrl = next;
+    } catch {
+      return rawUrl;
+    }
+  }
+  return rawUrl;
+}
+
 class CrawlError extends Error {
   constructor(message) {
     super(message);
@@ -74,23 +114,29 @@ function vttToText(vtt) {
  * 抓视频链接：
  * 1) 先试字幕（--write-subs --write-auto-subs --skip-download）
  * 2) 无字幕则下音频（-x）再交给 ASR
+ * useCookies=true 时额外带本机 Chrome 登录态（--cookies-from-browser chrome），
+ * 作为「平台要求登录」时的兜底；默认关闭。
  * 返回 { kind:'subtitle'|'audio', text?|audioPath?, title, platform }
  */
-export async function fetchFromUrl(rawUrl, workDir) {
+export async function fetchFromUrl(rawUrl, workDir, { useCookies = false } = {}) {
   const platform = detectPlatform(rawUrl);
+  // 先把短链展开成真实笔记 URL（否则 yt-dlp 会跟到 login 页判失败）
+  const url = await expandShortUrl(rawUrl);
   await mkdir(workDir, { recursive: true });
   const name = PLATFORM_NAME[platform];
+  const cookieArgs = useCookies ? ['--cookies-from-browser', process.env.YT_COOKIES_BROWSER || 'chrome'] : [];
   let title = '';
 
   // 1) 字幕优先（顺带打印标题）
   try {
     const { stdout } = await run(YTDLP, [
       ...YT_BASE,
+      ...cookieArgs,
       '--skip-download', '--write-subs', '--write-auto-subs',
       '--sub-langs', 'zh.*,en.*,zh-Hans,zh-CN', '--sub-format', 'vtt',
       '--no-playlist', '-o', path.join(workDir, 'sub.%(ext)s'),
       '--print', '%(title)s',
-      rawUrl,
+      url,
     ], { timeout: 3 * 60 * 1000, maxBuffer: 1024 * 1024 * 16 });
     const t = String(stdout || '').trim().split('\n').filter(Boolean).pop();
     if (t) title = t;
@@ -115,19 +161,43 @@ export async function fetchFromUrl(rawUrl, workDir) {
     /* 没字幕 */
   }
 
-  // 2) 下音频（匿名）
+  // 2) 下音频。只抽音轨，不需要视频——直接取 best audio（DASH 分离平台如 B站
+  //    视频/音频是分开的，写成“要带音轨的视频流”会匹配不到）。没有独立音频流时才退回整段。
+  const downloadArgs = (withCookies) => [
+    ...YT_BASE,
+    ...(withCookies ? ['--cookies-from-browser', process.env.YT_COOKIES_BROWSER || 'chrome'] : []),
+    '--no-playlist', '-f', 'ba/b',
+    '-x', '--audio-format', 'mp3', '--audio-quality', '5',
+    '-o', path.join(workDir, 'audio.%(ext)s'), url,
+  ];
+  const tryDownload = async (withCookies) => {
+    await run(YTDLP, downloadArgs(withCookies), { timeout: 15 * 60 * 1000, maxBuffer: 1024 * 1024 * 32 });
+  };
+  const AUDIO_RE = /^audio\.(mp3|m4a|wav|webm|opus|aac)$/i;
+  const hasAudio = async () => (await readdir(workDir)).some((f) => AUDIO_RE.test(f));
+
+  let lastErrMsg = '';
   try {
-    await run(YTDLP, [
-      ...YT_BASE,
-      '--no-playlist', '-x', '--audio-format', 'mp3', '--audio-quality', '5',
-      '-o', path.join(workDir, 'audio.%(ext)s'), rawUrl,
-    ], { timeout: 15 * 60 * 1000, maxBuffer: 1024 * 1024 * 32 });
+    await tryDownload(useCookies);
   } catch (err) {
-    const msg = String(err.stderr || err.message || '');
-    if (/login|sign in|cookie|blocked|403|private|members-only|requested format|signature/i.test(msg)) {
-      throw new CrawlError(`${name}可能要求登录或反爬拦截，抓不到音频。请改用「上传音视频文件」或贴转写文本。`);
+    lastErrMsg = String(err.stderr || err.message || '');
+    // useCookies=false 且匿名失败：自动用本机浏览器登录态再试一次（兜底，不打扰用户）
+    if (!useCookies) {
+      if (!(await hasAudio())) {
+        try {
+          await tryDownload(true);
+        } catch (err2) {
+          lastErrMsg = String(err2.stderr || err2.message || '') || lastErrMsg;
+        }
+      }
     }
-    throw new CrawlError(`${name}抓取失败：${msg.slice(-200)}`);
+  }
+  if (!(await hasAudio())) {
+    const authHint = '如果一直抓不到，点「链接抓不到？」用本机浏览器登录态重试，或直接上传音视频文件。';
+    if (/login|sign in|cookie|blocked|403|private|members-only|requested format|signature|No video formats|Unsupported URL/i.test(lastErrMsg)) {
+      throw new CrawlError(`${name}可能要求登录或反爬拦截，抓不到音频。${authHint}`);
+    }
+    throw new CrawlError(`${name}抓取失败：${lastErrMsg.slice(-200) || '没有拿到音频'}`);
   }
 
   const audioFiles = (await readdir(workDir)).filter((f) => /^audio\.(mp3|m4a|wav|webm|opus|aac)$/i.test(f));

@@ -14,7 +14,7 @@ entities（最多 20 个）：具体人物、机构/组织、条约/文件、具
 viewpoints（最多 5 条）：原文作者或讲述者明确表达的具体判断/预测/因果论断，尤其是带锐度、争议性的观点。要抓"某件事的原因/本质是 XXX"这类结论，抓原话里的关键措辞（如"自救活动""政治生存""为了选票"）。不要抓泛泛的背景陈述。`;
 
 async function callJSON(model, stage, system, prompt) {
-  const raw = await model.complete({ stage, system, prompt, timeoutMs: 120000, attempts: 1 });
+  const raw = await model.complete({ stage, system, prompt, json: true, timeoutMs: 120000, attempts: 1 });
   return parseJSON(raw);
 }
 

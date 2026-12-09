@@ -99,7 +99,7 @@ function renderSources(sources, uncertain) {
 }
 
 export function renderWebDoc(doc, meta = {}) {
-  const title = meta.title || doc.title || '图解长文';
+  const title = meta.title || doc.title || '墨卷';
   const description = meta.description || doc.dek || doc.summary || title;
   const sections = doc.sections || [];
   const sectionCount = sections.length;
@@ -131,7 +131,7 @@ ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta property=
 <div class="read-progress" aria-hidden="true"><i></i></div>
 <main class="doc" id="top">
   <header class="doc-hero">
-    <div class="hero-kicker">图解长文</div>
+    <div class="hero-kicker">墨卷</div>
     <h1>${esc(title)}</h1>
     ${doc.dek ? `<p class="hero-dek">${esc(doc.dek)}</p>` : ''}
     <div class="hero-meta">

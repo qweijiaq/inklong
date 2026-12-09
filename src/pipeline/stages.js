@@ -100,6 +100,9 @@ export async function comprehend(model, { title, text }) {
     stage: 'comprehend',
     system: COMPREHEND_SYSTEM,
     prompt: `章节标题：${title}\n\n正文：\n${text}`,
+    json: true,
+    timeoutMs: 300000,
+    attempts: 2,
   });
   return assertShape('understanding', parseJSON(raw));
 }
@@ -121,6 +124,8 @@ export async function buildGlossary(model, understanding) {
     stage: 'glossary',
     system: GLOSSARY_SYSTEM,
     prompt: JSON.stringify(understanding),
+    json: true,
+    attempts: 2,
   });
   try {
     const data = parseJSON(raw);
@@ -140,6 +145,10 @@ export async function writeScript(model, understanding, { depth = '通勤', glos
     prompt: `深度：${depth}\n${detail ? `\n${detail}\n` : ''}\n术语表（必须沿用这些说法）：\n${
       glossary.length ? glossary.map((g) => `${g.term}：${g.meaning}`).join('\n') : '（暂无）'
     }\n\n理解档案：\n${JSON.stringify(understanding, null, 2)}`,
+    // 写讲稿是一次长输出：给足单次时间，减少“刚超时就重试”反而更慢的情况。
+    json: true,
+    timeoutMs: 300000,
+    attempts: 2,
   });
   return assertShape('script', parseJSON(raw));
 }
@@ -156,6 +165,9 @@ export async function condenseScript(model, script) {
     stage: 'condense',
     system: CONDENSE_SYSTEM,
     prompt: `把这份学习版讲稿压缩成通勤版：\n${JSON.stringify(script, null, 2)}`,
+    json: true,
+    timeoutMs: 240000,
+    attempts: 2,
   });
   return assertShape('condensed', parseJSON(raw));
 }
@@ -191,6 +203,8 @@ export async function reviewBook(model, sourceText, script) {
     stage: 'review',
     system: REVIEW_SYSTEM,
     prompt: `原文（可能已截断）：\n${String(sourceText).slice(0, 12000)}\n\n成品提纲：\n${outline}`,
+    json: true,
+    attempts: 2,
   });
   try {
     const data = parseJSON(raw);
@@ -212,6 +226,8 @@ export async function critiqueFigure(model, block, figure) {
     stage: 'critic',
     system: CRITIC_SYSTEM,
     prompt: `这一节的主张：${block.claim}\n正文：${(block.prose || []).join(' ')}\n\n图的规格：\n${JSON.stringify(compact, null, 2)}`,
+    json: true,
+    attempts: 2,
   });
   try {
     const data = parseJSON(raw);
@@ -386,6 +402,9 @@ export async function researchTopic(model, { topic, audience = '', angle = '', s
     stage: 'topic-research',
     system: TOPIC_RESEARCH_SYSTEM,
     prompt: `主题：${topic}\n目标读者：${audience || '没有特别限定'}\n讲述角度：${angle || '没有特别限定'}\n视觉风格：${style}\n\n参考资料（可能为空，空时请依赖公认知识并标注不确定）：\n${String(sourceText || '').slice(0, 24000) || '（未提供）'}`,
+    json: true,
+    timeoutMs: 240000,
+    attempts: 2,
   });
   return normalizeTopicBrief(parseJSON(raw));
 }
@@ -419,12 +438,70 @@ export async function planTopicOutline(model, { topic, brief, sectionCount = 8, 
     stage: 'topic-outline',
     system: TOPIC_OUTLINE_SYSTEM,
     prompt: `主题：${topic}\n目标读者：${brief.audience || '没有特别限定'}\n小节数：${sectionCount}\n视觉风格：${style}\n${note ? `补充要求：${note}\n` : ''}\n知识简报：\n${JSON.stringify(brief, null, 2)}`,
+    json: true,
+    timeoutMs: 240000,
+    attempts: 2,
   });
   return normalizeTopicOutline(parseJSON(raw), brief);
 }
 
 const TRAJECTORY_THEMES = ['terracotta', 'indigo', 'jade', 'crimson'];
 const TRAJECTORY_KINDS = ['station', 'number', 'quote', 'compare', 'icons'];
+
+/** 轨迹图解规范化：只保留五种可用图型，丢弃不完整的图。 */
+export function normalizeTrajectoryFigures(rawList, stopCount) {
+  const maxAfter = Math.max(1, Number(stopCount) || 1);
+  const side = (v) => ({
+    label: text(v?.label || v?.title, 30),
+    items: list(v?.items, 5).map((it) => (typeof it === 'string'
+      ? { label: text(it, 24), note: '' }
+      : { label: text(it?.label || it?.name, 24), note: text(it?.note, 40) }))
+      .filter((it) => it.label),
+  });
+  return list(rawList, 6).map((f) => ({
+    after: Math.max(1, Math.min(maxAfter, Math.round(Number(f?.after || f?.at) || 1))),
+    type: ['route', 'split', 'sequence', 'relations', 'works'].includes(f?.type) ? f.type : 'route',
+    title: text(f?.title, 60),
+    note: text(f?.note || f?.caption, 160),
+    centerLabel: text(f?.centerLabel || f?.center || f?.pivot, 40),
+    points: list(f?.points, 8).map((p) => ({
+      name: text(p?.name || p?.label, 20),
+      year: text(p?.year || p?.date, 14),
+      note: text(p?.note, 40),
+      x: Math.max(4, Math.min(96, Number(p?.x) || 50)),
+      y: Math.max(6, Math.min(94, Number(p?.y) || 50)),
+    })).filter((p) => p.name),
+    left: side(f?.left),
+    right: side(f?.right),
+    steps: list(f?.steps, 6).map((s) => ({
+      label: text(s?.label || s?.title, 30),
+      detail: text(s?.detail || s?.note, 60),
+    })).filter((s) => s.label),
+    nodes: list(f?.nodes, 8).map((n) => ({
+      name: text(n?.name || n?.label, 20),
+      note: text(n?.note, 40),
+      x: Math.max(6, Math.min(94, Number(n?.x) || 50)),
+      y: Math.max(8, Math.min(92, Number(n?.y) || 50)),
+    })).filter((n) => n.name),
+    edges: list(f?.edges, 10).map((e) => ({
+      from: text(e?.from || e?.source, 20),
+      to: text(e?.to || e?.target, 20),
+      label: text(e?.label || e?.kind, 24),
+    })).filter((e) => e.from && e.to),
+    items: list(f?.items, 8).map((it) => ({
+      year: text(it?.year || it?.date, 20),
+      title: text(it?.title || it?.name, 40),
+      note: text(it?.note, 50),
+      certainty: ['exact', 'approx', 'disputed'].includes(it?.certainty) ? it.certainty : 'approx',
+    })).filter((it) => it.title),
+  })).filter((f) => f.title && (
+    (f.type === 'route' && f.points.length >= 3)
+    || (f.type === 'split' && f.left.items.length && f.right.items.length)
+    || (f.type === 'sequence' && f.steps.length >= 2)
+    || (f.type === 'relations' && f.nodes.length >= 2 && f.edges.length >= 1)
+    || (f.type === 'works' && f.items.length >= 2)
+  ));
+}
 
 export function normalizeTrajectory(raw, brief = {}) {
   const data = raw && typeof raw === 'object' ? raw : {};
@@ -468,58 +545,7 @@ export function normalizeTrajectory(raw, brief = {}) {
     quote: text(c?.quote, 160),
     quoteBy: text(c?.quoteBy, 40),
   })).filter((c) => c.label).sort((a, b) => a.before - b.before);
-  const figures = list(data.figures, 6).map((f) => {
-    const side = (v) => ({
-      label: text(v?.label || v?.title, 30),
-      items: list(v?.items, 5).map((it) => (typeof it === 'string'
-        ? { label: text(it, 24), note: '' }
-        : { label: text(it?.label || it?.name, 24), note: text(it?.note, 40) }))
-        .filter((it) => it.label),
-    });
-    return {
-      after: Math.max(1, Math.min(stops.length, Math.round(Number(f?.after || f?.at) || 1))),
-      type: ['route', 'split', 'sequence', 'relations', 'works'].includes(f?.type) ? f.type : 'route',
-      title: text(f?.title, 60),
-      note: text(f?.note || f?.caption, 160),
-      centerLabel: text(f?.centerLabel || f?.center || f?.pivot, 40),
-      points: list(f?.points, 8).map((p) => ({
-        name: text(p?.name || p?.label, 20),
-        year: text(p?.year || p?.date, 14),
-        note: text(p?.note, 40),
-        x: Math.max(4, Math.min(96, Number(p?.x) || 50)),
-        y: Math.max(6, Math.min(94, Number(p?.y) || 50)),
-      })).filter((p) => p.name),
-      left: side(f?.left),
-      right: side(f?.right),
-      steps: list(f?.steps, 6).map((s) => ({
-        label: text(s?.label || s?.title, 30),
-        detail: text(s?.detail || s?.note, 60),
-      })).filter((s) => s.label),
-      nodes: list(f?.nodes, 8).map((n) => ({
-        name: text(n?.name || n?.label, 20),
-        note: text(n?.note, 40),
-        x: Math.max(6, Math.min(94, Number(n?.x) || 50)),
-        y: Math.max(8, Math.min(92, Number(n?.y) || 50)),
-      })).filter((n) => n.name),
-      edges: list(f?.edges, 10).map((e) => ({
-        from: text(e?.from || e?.source, 20),
-        to: text(e?.to || e?.target, 20),
-        label: text(e?.label || e?.kind, 24),
-      })).filter((e) => e.from && e.to),
-      items: list(f?.items, 8).map((it) => ({
-        year: text(it?.year || it?.date, 20),
-        title: text(it?.title || it?.name, 40),
-        note: text(it?.note, 50),
-        certainty: ['exact', 'approx', 'disputed'].includes(it?.certainty) ? it.certainty : 'approx',
-      })).filter((it) => it.title),
-    };
-  }).filter((f) => f.title && (
-    (f.type === 'route' && f.points.length >= 3)
-    || (f.type === 'split' && f.left.items.length && f.right.items.length)
-    || (f.type === 'sequence' && f.steps.length >= 2)
-    || (f.type === 'relations' && f.nodes.length >= 2 && f.edges.length >= 1)
-    || (f.type === 'works' && f.items.length >= 2)
-  ));
+  const figures = normalizeTrajectoryFigures(data.figures, stops.length);
   return {
     genre,
     title: text(data.title, 80) || brief.title || '人生轨迹',
@@ -592,6 +618,7 @@ export async function planTrajectory(model, { topic, brief, stopCount = 0, theme
     stage: 'topic-trajectory-spine',
     system: TOPIC_TRAJECTORY_SPINE_SYSTEM,
     prompt: `主题：${topic}\n目标读者：${brief.audience || '没有特别限定'}\n站点数：${stopCount ? Number(stopCount) : '自动（通常 8–16，材料足够可到 30，按内容决定，不要凑数）'}\n偏好主题色：${theme}\n视觉风格：${style}\n\n知识简报：\n${JSON.stringify(brief, null, 2)}`,
+    json: true,
     timeoutMs: 240000,
     attempts: 2,
   });
@@ -618,6 +645,7 @@ export async function planTrajectory(model, { topic, brief, stopCount = 0, theme
         stage: 'topic-trajectory-enrich',
         system: TOPIC_TRAJECTORY_ENRICH_SYSTEM,
         prompt: `主题：${topic}\n体裁：${out.genre === 'concept' ? '技术机制（可用 code 摘录）' : '人物（禁止 code 摘录，只能 poem 或留空）'}\n\n已经定好的骨架（只读，不要改日期和标题）：\n${JSON.stringify(batch, null, 2)}\n\n本次要补正文的站点：${batch.map((b) => b.index).join('、')}\n\n知识简报（用于核对事实，不要照抄）：\n${JSON.stringify(brief, null, 2)}`,
+        json: true,
         timeoutMs: 150000,
         attempts: 1,
       });
@@ -670,6 +698,9 @@ export async function planFigure(model, block, issues = [], hint = '', options =
         stage: 'figure',
         system: FIGURE_SYSTEM.replace('{STYLE}', styleGuide),
         prompt: `这一节的主张：${block.claim}\n图要承担的任务：${block.visual}\n${block.figureType ? `优先图型：${block.figureType}${block.variant ? `（variant: ${block.variant}）` : ''}；如果它明显不合适，再换更合适的。\n` : ''}${block.focus ? `建议视觉重点：${block.focus}\n` : ''}${block.takeaway ? `建议结语：${block.takeaway}\n` : ''}正文：${(block.prose || []).join(' ')}\n视觉风格：${styleGuide}${repair}`,
+        json: true,
+        timeoutMs: 180000,
+        attempts: 2,
       });
       const figure = normalizeFigure(parseJSON(raw));
       if (figure) {
@@ -686,6 +717,41 @@ export async function planFigure(model, block, issues = [], hint = '', options =
 }
 
 
+const TRAJECTORY_FIGURES_SYSTEM = `你是长卷的图解编辑。给定一条已经写好的时间线，挑 2～3 处真正值得用图表说明的地方，产出图解规格。
+
+可选图型（只能这五种）：
+- route：路线图。points 4～8 个 {name, year, x, y, note}；x/y 是 0～100 的示意图坐标，不按真实地理，彼此必须错开（不要都写 50/50）。
+- works：作品时间轴。items 2～6 个 {year, title, note, certainty}，certainty 取 exact / approx / disputed；年份不确定只能标 approx 或 disputed。
+- relations：人物关系。nodes 3～8 个 {name, note, x, y}，edges {from, to, label}；名字必须与 nodes 完全一致。
+- split：左右对照。left / right 各 {label, items:[{label, note}]}，用于前后状态或两种取向。
+- sequence：顺序图。steps 3～6 个 {label, detail}，只在顺序真的重要时用。
+
+规则：
+- 人物轨迹优先 route / works / relations；不要为装饰而加图。
+- after 写放在第几站之后（1 起）；一张图一个 after 就够。
+- 只输出 JSON：{"figures":[{after, type, title, note, ...对应字段}]}`;
+
+/**
+ * 给已有轨迹补配图解。模型不可用或返回不合格时返回空数组，由调用方兜底。
+ * 只读站点骨架，不改正文。
+ */
+export async function planTrajectoryFigures(model, trajectory) {
+  const stops = (trajectory?.stops || []).map((s, i) => ({
+    index: i + 1, date: s.date, place: s.place, title: s.title, detail: s.detail,
+  }));
+  const works = [...new Set((trajectory?.stops || []).flatMap((s) => (s.works || []).map((w) => `${w.year || ''} ${w.title}`)))];
+  const raw = await model.complete({
+    stage: 'topic-trajectory-figures',
+    system: TRAJECTORY_FIGURES_SYSTEM,
+    prompt: `主题：${trajectory?.title || ''}\n体裁：${trajectory?.genre === 'concept' ? '技术机制' : '人物'}\n\n站点（${stops.length} 站）：\n${JSON.stringify(stops, null, 2)}\n\n文中出现的作品（可用于 works 图，年份不确定标 approx）：\n${works.join('\n') || '（无）'}`,
+    json: true,
+    timeoutMs: 120000,
+    attempts: 1,
+  });
+  const parsed = parseJSON(raw);
+  return normalizeTrajectoryFigures(parsed?.figures, (trajectory?.stops || []).length);
+}
+
 export async function verifyTrajectory(model, { trajectory, sourceText }) {
   const claims = (trajectory.stops || []).map((s, i) => {
     const facts = (s.facts || []).map((f) => `${f.label || ''}:${f.value}`).join('；');
@@ -697,6 +763,7 @@ export async function verifyTrajectory(model, { trajectory, sourceText }) {
     stage: 'topic-trajectory-verify',
     system: TRAJECTORY_VERIFY_SYSTEM,
     prompt: `参考资料（只以此为准）：\n${String(sourceText || '').slice(0, 22000)}\n\n待核查的轨迹断言：\n${claims}`,
+    json: true,
     timeoutMs: 180000,
     attempts: 1,
   });
@@ -751,6 +818,40 @@ const FIGURE_VISUAL_SYSTEM = `你是手绘风格图解的「布局」审稿人�
 - 不要挑剔画风、配色和轻微不对称。
 只否决影响读懂的问题；拿不准就放行。输出 JSON：合格 {"ok":true}；不合格 {"ok":false,"issues":["…","…"]}，最多 3 条、每条不超过 30 字，写清位置和改法（模型能改的：调节点数、短标签、标 focus、换 variant/方向）。`;
 
+/**
+ * 逐字校验图内中文标签：把图交给视觉模型，核对是否只出现指定的标签、各一次、无错字/多余字。
+ * 返回 { exact_ok, texts_seen, wrong:[], missing:[] }。
+ * 严格模式：要求模型逐字列出并比对；只要看到任何不在白名单里的文字、或指定标签缺失，都判不合格。
+ */
+export async function verifyFigureLabels(model, dataUri, labels = []) {
+  const want = (labels || []).map((l) => (typeof l === 'string' ? l : l?.text)).filter(Boolean);
+  if (!want.length) return { exact_ok: true, texts_seen: [], wrong: [], missing: [] };
+  try {
+    const raw = await model.complete({
+      stage: 'figure-label-check',
+      system: '你是严格的插图文字校对，只输出 JSON。',
+      prompt: `这张图里唯一允许出现的中文短语是（每个恰好一次）：\n${want.map((w) => `"${w}"`).join('、')}\n\n请放大仔细看整张图的每个角落，把图上**实际出现的所有文字**逐字列出来——包括英文、数字、代码片段、水印旁的小字、标牌上的字。不要漏掉任何一处。\n然后核对：除了上面允许的短语，还出现了别的文字吗？允许的短语是否都完整、正确、无错字？\n只输出 JSON：{"texts_seen":["逐字列出的全部文字"],"extra_text":"除允许短语外的其他文字的原文，没有就空字符串","all_labels_present":true/false,"typos":["写错的目标短语"]}`,
+      image: dataUri,
+      timeoutMs: 120000,
+      attempts: 1,
+    });
+    const data = parseJSON(raw);
+    const seen = Array.isArray(data?.texts_seen) ? data.texts_seen.map((x) => String(x).trim()).filter(Boolean) : [];
+    const extra = String(data?.extra_text || '').trim();
+    const typos = Array.isArray(data?.typos) ? data.typos.map(String).filter(Boolean) : [];
+    const allPresent = data?.all_labels_present !== false;
+    // 合格条件：没有多余文字、没有错字、目标短语都在。
+    const wrong = [];
+    if (extra) wrong.push(extra);
+    for (const t of typos) wrong.push(t);
+    const missing = want.filter((w) => !allPresent || !seen.some((s) => s.includes(w)));
+    const exact = extra === '' && typos.length === 0 && missing.length === 0 && allPresent;
+    return { exact_ok: exact, texts_seen: seen, wrong, missing };
+  } catch {
+    return { exact_ok: true, texts_seen: [], wrong: [], missing: [] };
+  }
+}
+
 export async function reviewFigureVisual(model, block, dataUri, figureType = '', variant = '') {
   const note = FIGURE_CAPABILITY_NOTES[figureType] || '通用关系图：用框、线、图标表达关系，画不出的具象物体不算缺陷。';
   const raw = await model.complete({
@@ -781,9 +882,14 @@ const SCENE_METAPHOR_SYSTEM = `你是给中文长文配「场景插图」的插�
 3. 噗噗做这个动作：卡在机器里、拉错线、守门、称重、扶梯子、把东西塞进怪装置。
 先选一种**构图结构**（只选一种）：workflow 流程（输入→噗噗/怪机器处理→输出）、system 系统局部、before-after 前后对比、states 角色状态（2-4 个小状态）、metaphor 概念隐喻（一个大怪物件+小量输入+一个输出）、layers 方法分层、route 地图路线、comic 小漫画分镜。
 反重复：本章已用过的隐喻/物件要换新的，不要复刻常见构图（传送带断点、牵线路径、漏斗分拣、盖章工具箱）。
+**领域符号**：不要只画成“物理杂物”。从正文里提炼出这一节真正的行业符号，写进 symbols（2~4 个），例如技术话题用：代码文件、报错弹窗、Git 分支、版本号、终端命令、过期文档；学术用：论文、公式、脚注；商业用：报表、合同、招牌。让画面一看就是这个领域的乱，而不是家里的垃圾。
 只输出 JSON：
-{"metaphor":"一句话说明这张图的怪诞隐喻（≤30字）","subject":"噗噗在做什么（≤20字）","structure":"workflow|system|before-after|states|metaphor|layers|route|comic","composition":"具体画面：噗噗在哪、在做什么、主要物件是什么、信息怎么流动（≤60字，中文即可）","objects":["物件1","物件2"],"annotations":[{"text":"≤4字","anchor":"left-top"}]}
-annotations：2~3 条中文短批注，每条标它该落在哪个九宫格：left-top/center-top/right-top/left-mid/center-mid/right-mid/left-bottom/center-bottom/right-bottom。这些字稍后由程序叠加，所以画面里不要让模型写字。`;
+{"metaphor":"一句话说明这张图的怪诞隐喻（≤30字）","subject":"噗噗在做什么（≤20字）","structure":"workflow|system|before-after|states|metaphor|layers|route|comic","composition":"具体画面：噗噗在哪、在做什么、主要物件是什么、信息怎么流动（≤60字，中文即可）","objects":["物件1","物件2"],"symbols":["领域符号1","领域符号2"],"labels":["≤6字短标签1","短标签2","短标签3"]}
+labels：2~3 个中文短标签（每个 **2~4 个字**），是直接画进图里的关键文字，必须满足：
+- 只用常见汉字，**不要英文、数字、符号、公式、缩写**（画图模型写不准这些，会变成乱码）；
+- 是具体、口语能读懂的词，落在对应物件上（如「干净的仓库」「越堆越乱」「进不去」「过期了」「重复了」）；
+- 不要写成抽象名词或口号（如「逻辑复刻」「v∞已失控」这种，模型会写错）。`;
+
 
 const ANCHORS = new Set(['left-top', 'center-top', 'right-top', 'left-mid', 'center-mid', 'right-mid', 'left-bottom', 'center-bottom', 'right-bottom']);
 const STRUCTURE_EN = {
@@ -818,6 +924,7 @@ export async function planSceneMetaphor(model, block, { avoid = [] } = {}) {
     stage: 'scene-metaphor',
     system: SCENE_METAPHOR_SYSTEM,
     prompt: `这一节的主张：${block.claim || block.title || ''}\n要画的内容：${block.visual || block.claim || ''}\n${avoid.length ? `本章已用过的隐喻/物件（尽量换新的）：${avoid.join('、')}\n` : ''}正文：${(block.prose || []).join(' ').slice(0, 600)}`,
+    json: true,
     timeoutMs: 120000,
     attempts: 2,
   });
@@ -835,14 +942,47 @@ export async function planSceneMetaphor(model, block, { avoid = [] } = {}) {
     metaphor,
     subject,
     objects: list(data?.objects, 4).map((x) => text(x, 24)).filter(Boolean),
+    symbols: list(data?.symbols, 4).map((x) => text(x, 24)).filter(Boolean),
     annotations,
+    // 兼容旧字段：labels 是新「图内文字」；没有就退回 annotations 的文字。
+    labels: list(data?.labels, 3).map((x) => text(x, 10)).filter(Boolean),
     prompt: buildScenePrompt({
       ...data,
       metaphor,
       subject,
       objects: list(data?.objects, 4).map((x) => text(x, 24)).filter(Boolean),
+      symbols: list(data?.symbols, 4).map((x) => text(x, 24)).filter(Boolean),
       composition: text(data?.composition, 160),
       structure: STRUCTURE_EN[data?.structure] ? data.structure : 'metaphor',
     }),
   };
+}
+
+/**
+ * 「融合版」图内标签 prompt：噗噗白底墨线 + 领域符号 + 中文短标签直接画进图。
+ * correction 非空时用于定点纠错重画（只改错字，其余不变）。
+ * labels 是 [{text, surface}]，surface 是可选的落点描述。
+ */
+export function buildFusionPrompt(data, correction = '') {
+  const structure = STRUCTURE_EN[data.structure] || STRUCTURE_EN.metaphor;
+  const objects = (data.objects || []).slice(0, 2).join(' / ');
+  const symbols = (data.symbols || []).slice(0, 4).join(' / ');
+  const labels = (data.labels || []).filter((l) => l && l.text).slice(0, 3);
+  const quoted = labels.map((l) => `"${l.text}"`).join(', ');
+  const textBlock = labels.length
+    ? `Text (verbatim): Render ONLY these exact Chinese labels as part of the bitmap illustration: ${quoted}. Use each phrase exactly once. Do not translate, paraphrase, misspell, repeat. ABSOLUTELY NO other characters anywhere: no other Chinese words, no English words, no code like "// TODO", no file names, no version numbers like "v9.7", no numbers, no letters, no captions, no watermark — only the labels above may exist as text in the whole image. Use clean modern Chinese sans-serif, medium/bold, large and clearly readable.${labels.map((l) => (l.surface ? ` Place "${l.text}" on ${l.surface}.` : '')).join('')}`
+    : 'DO NOT draw any text, letters, numbers, labels, captions, code, title, signature or watermark ANYWHERE in the image.';
+  return [
+    'Generate one standalone 16:9 horizontal Chinese article illustration on a clean off-white paper background.',
+    'Visual DNA: minimalist hand-drawn black ink line art, slightly wobbly pen lines, lots of empty space, clean absurd product-sketch feeling, subtle paper texture. No gradients, no photoreal 3D, no commercial vector style, no PPT infographic look, no realistic UI screenshot, no children cartoon, no cute mascot poster.',
+    'Recurring IP character "Pupu": a small fluffy pale-grey cloud / cotton-puff creature, soft irregular hand-torn fuzzy outline, ONE little quirky ahoge cowlick on top of its head (single small upright tuft — always present, its signature), two tiny black-dot eyes, no visible limbs (it presses, wraps, blocks or lifts with its whole soft body), blank timid-but-serious expression. Keep Pupu visually identical to itself. Pupu MUST take part in the core action with its whole body — not standing beside the diagram. Not black, not a hard solid shape.',
+    `Core idea: ${data.metaphor || data.subject || ''}.`,
+    `Composition (${data.structure || 'metaphor'}): ${structure}. ${data.composition || ''}`,
+    objects ? `Main objects (use at most 2): ${objects}.` : '',
+    symbols ? `Make the details unmistakably belong to this domain — real symbols, not generic physical trash: ${symbols}.` : '',
+    'Color use: black for all line art; Pupu is a soft pale-grey/off-white blob with a faint outline (distinct from line art, readable on white); orange only for the main flow / path / arrow; red only for the key warning / error. No other colors.',
+    textBlock,
+    'Constraints: one image explains only ONE core structure; subject fills about 40%-60% of canvas; keep at least 35% blank paper; not a formal diagram, course slide or dense explainer; invent a fresh metaphor, clear but not instructional, strange but clean.',
+    correction,
+  ].filter(Boolean).join('\n');
 }

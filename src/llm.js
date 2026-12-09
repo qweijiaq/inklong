@@ -82,29 +82,51 @@ async function withTruncationRetry(cfg, once, { canEscalate, initial, ceiling = 
 function openaiModel(cfg) {
   return {
     name: cfg.model,
-    async complete({ system, prompt, image, timeoutMs = 180000, attempts = 3, signal }) {
+    async complete({ system, prompt, image, timeoutMs = 180000, attempts = 3, signal, json = false }) {
       const userContent = image
         ? [
             { type: 'text', text: prompt },
             { type: 'image_url', image_url: { url: image } },
           ]
         : prompt;
-      const data = await postJSON(
-        `${trimBase(cfg.baseUrl)}/chat/completions`,
-        { authorization: `Bearer ${cfg.apiKey}`, ...(cfg.headers || {}) },
-        {
-          model: cfg.model,
-          temperature: 0.4,
-          messages: [
-            { role: 'system', content: system },
-            { role: 'user', content: userContent },
-          ],
-        },
-        timeoutMs,
-        attempts,
-        signal,
-        cfg.onAttempt,
-      );
+      const body = {
+        model: cfg.model,
+        temperature: 0.4,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: userContent },
+        ],
+        // 需要 JSON 时强制 json_object，从源头避免坏 JSON（qwen 兼容模式/OpenAI 都支持）。
+        ...(json && !image ? { response_format: { type: 'json_object' } } : {}),
+      };
+      let data;
+      try {
+        data = await postJSON(
+          `${trimBase(cfg.baseUrl)}/chat/completions`,
+          { authorization: `Bearer ${cfg.apiKey}`, ...(cfg.headers || {}) },
+          body,
+          timeoutMs,
+          attempts,
+          signal,
+          cfg.onAttempt,
+        );
+      } catch (err) {
+        // 服务商不支持 response_format：去掉该字段重试一次（不影响其它能力）。
+        if (json && /response_format|json_object|invalid.*parameter|400/i.test(err.message || '')) {
+          delete body.response_format;
+          data = await postJSON(
+            `${trimBase(cfg.baseUrl)}/chat/completions`,
+            { authorization: `Bearer ${cfg.apiKey}`, ...(cfg.headers || {}) },
+            body,
+            timeoutMs,
+            attempts,
+            signal,
+            cfg.onAttempt,
+          );
+        } else {
+          throw err;
+        }
+      }
       if (data.usage && cfg.onUsage) {
         cfg.onUsage({
           input: data.usage.prompt_tokens || 0,
