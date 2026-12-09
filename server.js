@@ -52,7 +52,7 @@ const bookStore = new Map();
 const runningBooks = new Set();
 const runningJobs = new Set();
 const MAX_CHAPTER_CHARS = 60000;
-const DOC_VERSION = 7; // v7: 事实核查结果落成品（节内待核实标记 + 文末区块）
+const DOC_VERSION = 8; // v8: 项目改名「墨卷」，输出页 kicker / 品牌字同步
 // 改动 src/pipeline/prompts.js 时手动 +1，避免旧缓存把新提示词顶掉。
 const PROMPT_VERSION = 'p9';
 const MAX_SECTIONS = 20;
