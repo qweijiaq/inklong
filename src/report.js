@@ -64,7 +64,7 @@ export function renderReport(doc, meta = {}) {
 <meta name="theme-color" content="#f6f4ee">
 <link rel="stylesheet" href="report.css">
 </head>
-<body${editable ? ` data-job="${esc(jobId)}"` : ''}>
+<body data-mode="${mode}"${editable ? ` data-job="${esc(jobId)}"` : ''}>
 <div class="read-progress" aria-hidden="true"><i></i></div>
 ${editable ? `<div class="rp-tools" id="rp-tools">
   <button type="button" class="rp-tool" id="rp-edit">编辑</button>

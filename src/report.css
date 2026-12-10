@@ -53,6 +53,15 @@ body {
   padding: clamp(56px, 11vh, 140px) clamp(20px, 5vw, 40px) clamp(80px, 12vh, 140px);
 }
 
+/* 纯文字报告没有图占位，桌面端放宽版面。
+   版宽用 em 定：1 个汉字 ≈ 1em，46em 就是每行 46 字，中文再长就找不到行首。
+   屏幕越宽字号越大，于是行也越宽——宽度来自字号，不牺牲行长。 */
+body[data-mode="text"] {
+  --measure: 46em;
+  font-size: clamp(17px, 1.25vw, 20px);
+}
+body[data-mode="text"] .rp { max-width: 66rem; }
+
 /* —— 封面区：更强的首屏，编辑感 —— */
 .rp-hero {
   position: relative;
@@ -89,7 +98,7 @@ body {
   padding-top: 22px;
   border-top: 1px solid var(--line);
 }
-.rp-meta span { white-space: nowrap; }
+.rp-meta span { overflow-wrap: anywhere; }
 
 /* —— 正文小节 —— */
 .rp-body { display: block; }
@@ -125,7 +134,9 @@ body {
   max-width: 30em;
 }
 .rp-prose { max-width: var(--measure); }
-.rp-prose p { margin: 0 0 1.25em; }
+.rp-prose p { margin: 0 0 1.25em; overflow-wrap: anywhere; }
+/* 长链接（带 token 的分享链接动辄两三百字）不许把页面撑宽 */
+.rp-dek, .rp-claim, .rp-def, .rp-check, .rp-remember, .rp-sources li, .rp-uncertain p { overflow-wrap: anywhere; }
 .rp-prose p:last-child { margin-bottom: 0; }
 
 /* 要点：不用卡片边框，只用一条陶土橙竖线 + 浅底 */

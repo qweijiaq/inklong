@@ -3,6 +3,9 @@
 // 需要工作台已在 8789 运行（launchd 常驻），用系统 Chrome 无头跑一遍桌面 + 手机两种视口。
 // 任何一处断言失败或缺少可测量的证据，进程以非零码退出——不允许"空证据通过"。
 import { createRequire } from 'node:module';
+import { mkdir, writeFile, rm, copyFile } from 'node:fs/promises';
+import path from 'node:path';
+import { renderReport } from '../src/report.js';
 
 const BASE = process.env.UI_GUARD_BASE || 'http://127.0.0.1:8789/';
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -265,6 +268,86 @@ async function run(width, height, label) {
   await ctx.close();
 }
 
+// —— 输出页版面夹具：长链接必须换行、纯文字模式要放宽 ——
+const LONG_URL = 'https://www.xiaohongshu.com/discovery/item/6b191fd300000000040181fb?source=webshare&xhsshare=pc_web&xsec_token='
+  + 'A'.repeat(48) + '&xsec_source=pc_share';
+
+function fixtureDoc() {
+  return {
+    title: '守卫夹具：版面测量',
+    dek: '这是一段用于测量版面的说明文字，长度适中。',
+    meta: { readMinutes: 3 },
+    sections: [{
+      id: 's0',
+      number: '01',
+      title: '夹具小节',
+      claim: '主张一句',
+      prose: [`正文里放一个长链接用来测换行：${LONG_URL}`, '另一段正文，用来测量行宽和每行字数。'],
+      definition: '要点一句',
+      remember: '记住这句',
+      check: '',
+    }],
+    sources: [{ title: LONG_URL, note: '' }],
+    uncertain: ['待核实的一条'],
+  };
+}
+
+async function checkReportLayout(browser) {
+  const outDir = path.resolve('out');
+  const files = { text: 'ui-guard-report-text.html', standard: 'ui-guard-report-standard.html' };
+  await mkdir(outDir, { recursive: true });
+  await writeFile(path.join(outDir, files.text),
+    renderReport(fixtureDoc(), { mode: 'text', sourceUrl: LONG_URL, platformName: '小红书' }), 'utf8');
+  await writeFile(path.join(outDir, files.standard),
+    renderReport(fixtureDoc(), { mode: 'standard', sourceUrl: LONG_URL, platformName: '小红书' }), 'utf8');
+
+  const measure = async (file, width, height) => {
+    const ctx = await browser.newContext({ viewport: { width, height } });
+    const page = await ctx.newPage();
+    await page.goto(`${BASE.replace(/\/$/, '')}/out/${file}`, { waitUntil: 'networkidle' });
+    await page.addScriptTag({ content: HELPERS });
+    const r = await page.evaluate(() => {
+      const prose = document.querySelector('.rp-prose');
+      if (!prose) return null;
+      const b = prose.getBoundingClientRect();
+      const fs = parseFloat(getComputedStyle(prose).fontSize);
+      return {
+        overflow: window.__ui.overflow(),
+        prose: Math.round(b.width),
+        chars: Math.round(b.width / fs),
+        mode: document.body.dataset.mode || '',
+      };
+    });
+    await ctx.close();
+    return r;
+  };
+
+  const text = await measure(files.text, 1440, 900);
+  if (!text) fail('report/text', '夹具里没有 .rp-prose，无证据');
+  else {
+    if (text.mode !== 'text') fail('report/text', `body[data-mode] 是「${text.mode}」，纯文字模式没标出来`);
+    if (text.overflow > 1) fail('report/text', `长链接把页面撑宽 ${text.overflow}px`);
+    if (text.prose < 800) fail('report/text', `纯文字版正文只有 ${text.prose}px，没放宽`);
+    if (text.chars < 40 || text.chars > 48) fail('report/text', `每行 ${text.chars} 个汉字，超出 40–48 的可读区间`);
+    else note('report/text', `正文 ${text.prose}px · 每行 ${text.chars} 字 · 无横向溢出`);
+  }
+  const textMobile = await measure(files.text, 390, 844);
+  if (!textMobile) fail('report/text-mobile', '夹具页打不开，无证据');
+  else if (textMobile.overflow > 1) fail('report/text-mobile', `手机上长链接撑宽 ${textMobile.overflow}px`);
+  else note('report/text-mobile', `手机无横向溢出（正文 ${textMobile.prose}px）`);
+
+  const std = await measure(files.standard, 1440, 900);
+  if (!std) fail('report/standard', '夹具里没有 .rp-prose，无证据');
+  else {
+    if (std.overflow > 1) fail('report/standard', `带图模式被撑宽 ${std.overflow}px`);
+    if (std.prose > 760) fail('report/standard', `带图模式正文放宽到 ${std.prose}px，不该跟着变宽`);
+    else note('report/standard', `带图模式仍为 ${std.prose}px（未受影响）`);
+  }
+
+  await rm(path.join(outDir, files.text), { force: true });
+  await rm(path.join(outDir, files.standard), { force: true });
+}
+
 const chromium = await loadChromium();
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 
@@ -277,8 +360,13 @@ try {
   process.exit(2);
 }
 
+// 输出页样式以源码为准：先刷新副本，否则前面几轮量到的是上一轮留下的旧 CSS
+await mkdir(path.resolve('out'), { recursive: true });
+await copyFile(path.resolve('src/report.css'), path.resolve('out/report.css'));
+
 await run(1440, 900, 'd');
 await run(390, 844, 'm');
+await checkReportLayout(browser);
 await browser.close();
 
 for (const line of evidence) console.log('  ok  ' + line);

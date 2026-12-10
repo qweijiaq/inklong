@@ -52,7 +52,7 @@ const bookStore = new Map();
 const runningBooks = new Set();
 const runningJobs = new Set();
 const MAX_CHAPTER_CHARS = 60000;
-const DOC_VERSION = 8; // v8: 项目改名「墨卷」，输出页 kicker / 品牌字同步
+const DOC_VERSION = 9; // v9: 纯文字报告放宽版面（body 带 data-mode），长链接允许换行
 // 改动 src/pipeline/prompts.js 时手动 +1，避免旧缓存把新提示词顶掉。
 const PROMPT_VERSION = 'p9';
 const MAX_SECTIONS = 20;
@@ -2464,6 +2464,7 @@ const server = http.createServer(async (req, res) => {
               reportMode: ['brief', 'text'].includes(body.reportMode) ? body.reportMode : 'standard',
               source: body.sourceMeta || null,
               approved: true, // 转写稿已由用户在输入框确认过，报告一键生成、不再停提纲
+              ...(body.noFigures ? { noFigures: true } : {}),
             }
           : {}),
       };
