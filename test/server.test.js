@@ -185,3 +185,30 @@ test('脱敏备份不含任何密钥，完整备份保留', async (t) => {
   const full = await fetch(`${app.base}/api/backup`);
   assert.ok((await full.text()).includes('sk-secret-123'), '完整备份应保留 key');
 });
+
+test('报告任务可以「精读但不配图」', async (t) => {
+  const app = await boot();
+  t.after(() => app.child.kill());
+  const make = (noFigures) => call(app.base, '/api/generate', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      source: 'av',
+      title: '不配图报告',
+      text: '这是一段用来创建任务的测试正文。'.repeat(6),
+      output: 'report',
+      reportMode: 'standard',
+      noFigures,
+    }),
+  });
+  const off = await make(true);
+  assert.equal(off.status, 200);
+  const offJob = JSON.parse(await readFile(path.join(app.dataDir, 'jobs', `${off.body.jobId}.json`), 'utf8'));
+  assert.equal(offJob.output, 'report');
+  assert.equal(offJob.reportMode, 'standard', '结构仍是精读，不该被降级成纯文字版');
+  assert.equal(offJob.noFigures, true, '关掉配图要传到任务上');
+
+  const on = await make(false);
+  const onJob = JSON.parse(await readFile(path.join(app.dataDir, 'jobs', `${on.body.jobId}.json`), 'utf8'));
+  assert.notEqual(onJob.noFigures, true, '开着配图时不该带上不配图标记');
+});

@@ -176,9 +176,9 @@
               <button type="button" role="radio" aria-checked="false" data-value="text">纯文字 · 最快</button>
             </div>
             <select id="av-mode" data-upgraded="1" hidden aria-label="报告形式">
-              <option value="standard">精读报告（逐节，带几张图）</option>
-              <option value="brief">速览报告（要点 + 少量图）</option>
-              <option value="text">纯文字版（不配图，最快）</option>
+              <option value="standard">精读报告（逐节）</option>
+              <option value="brief">速览报告（要点）</option>
+              <option value="text">纯文字版（最短）</option>
             </select>
           </div>
           <label for="av-title">标题（可空，AI 会自己拟）</label>
@@ -195,7 +195,7 @@
         <label class="toggle">
           <input type="checkbox" id="with-figures" checked />
           <span class="toggle-track" aria-hidden="true"></span>
-          <span class="toggle-text">生成配图<small>关掉则只出纯文字，最快</small></span>
+          <span class="toggle-text">生成配图<small>关掉则整篇不配图，更快；报告形式不变</small></span>
         </label>
         <p class="hint" id="model-hint">正在读取模型配置…</p>
       </div>

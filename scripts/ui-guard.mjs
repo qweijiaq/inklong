@@ -348,6 +348,47 @@ async function checkReportLayout(browser) {
   await rm(path.join(outDir, files.standard), { force: true });
 }
 
+// —— 音视频入口的「报告形式」和「生成配图」是两个独立开关 ——
+async function checkAvPayload(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  let captured = null;
+  // 截获但不提交：守卫不该烧模型
+  await page.route('**/api/generate', (route) => {
+    const body = route.request().postData();
+    if (body) captured = JSON.parse(body);
+    return route.abort();
+  });
+  await page.route('**/api/config', (route) => route.abort());
+  const send = async ({ figures, mode }) => {
+    captured = null;
+    await page.goto(BASE, { waitUntil: 'networkidle' });
+    await page.click('.mode-card[data-mode="av"]');
+    await page.waitForTimeout(300);
+    await page.evaluate(() => { document.querySelector('#av-advanced').open = true; });
+    if (mode !== 'standard') await page.click(`.segmented[data-target="av-mode"] [data-value="${mode}"]`);
+    await page.fill('#av-transcript', '这是一段足够长的测试转写稿，用来跳过自动取材环节，直接检查提交给后端的参数是否正确。再加一句让字数稳稳超过五十个字的门槛，避免走到取材分支。');
+    await page.evaluate((v) => { document.querySelector('#with-figures').checked = v; }, figures);
+    await page.click('#av-generate');
+    for (let i = 0; i < 25 && !captured; i += 1) await page.waitForTimeout(200);
+    return captured;
+  };
+  const cases = [
+    { figures: false, mode: 'standard' },
+    { figures: true, mode: 'brief' },
+  ];
+  for (const c of cases) {
+    const b = await send(c);
+    const where = `av-payload/${c.mode}${c.figures ? '' : '-nofigs'}`;
+    if (!b) { fail(where, '没截到 /api/generate 请求，无证据'); continue; }
+    if (b.output !== 'report') fail(where, `output 是 ${b.output}，不是 report`);
+    if (b.reportMode !== c.mode) fail(where, `关掉配图把报告形式从 ${c.mode} 改成了 ${b.reportMode}`);
+    if (b.noFigures !== !c.figures) fail(where, `生成配图=${c.figures} 却传了 noFigures=${b.noFigures}`);
+    else note(where, `reportMode=${b.reportMode} · noFigures=${b.noFigures}`);
+  }
+  await ctx.close();
+}
+
 const chromium = await loadChromium();
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 
@@ -367,6 +408,7 @@ await copyFile(path.resolve('src/report.css'), path.resolve('out/report.css'));
 await run(1440, 900, 'd');
 await run(390, 844, 'm');
 await checkReportLayout(browser);
+await checkAvPayload(browser);
 await browser.close();
 
 for (const line of evidence) console.log('  ok  ' + line);

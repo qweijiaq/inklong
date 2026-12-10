@@ -2561,7 +2561,6 @@ $('#av-generate').addEventListener('click', async () => {
     }
     if (text.length < 50) throw new Error('转写稿太短，换个来源或直接上传文件试试。');
     const title = $('#av-title').value.trim() || '阅读报告';
-    const useFigs = Boolean($('#with-figures')?.checked);
     const res = await api('/api/generate', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -2571,7 +2570,10 @@ $('#av-generate').addEventListener('click', async () => {
         text,
         style: 'standard',
         output: 'report',
-        reportMode: useFigs ? (['brief'].includes($('#av-mode')?.value) ? 'brief' : 'standard') : 'text',
+        // 「报告形式」决定结构，「生成配图」只决定画不画图：
+        // 关掉配图仍然是精读/速览报告，不再被降级成纯文字版。
+        reportMode: $('#av-mode')?.value || 'standard',
+        noFigures: !$('#with-figures')?.checked,
         sourceMeta: avState.sourceMeta,
       }),
     });
