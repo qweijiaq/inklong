@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf9f5">
 <title>墨卷</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f4f9e'/%3E%3Ctext x='32' y='45' font-size='36' text-anchor='middle' fill='%23fbfaf5' font-family='Kaiti SC, serif'%3E墨%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23b0512a'/%3E%3Ctext x='32' y='44' font-size='35' text-anchor='middle' fill='%23faf9f5' font-family='PingFang SC, Hiragino Sans GB, serif' font-weight='600'%3E墨%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="/web/app.css">
 </head>
 <body>
@@ -56,6 +57,12 @@
           <h2 id="composer-title">先给这条线一个主题</h2>
         </div>
         <button class="text-btn" id="show-examples" type="button">打开示例</button>
+      </div>
+      <div id="setup-banner" class="draft-banner" role="status" hidden>
+        <strong>先连一个 AI 模型</strong>
+        <span>墨卷把调研、写稿、配图都跑在你自己选的模型上，密钥只存在你这台电脑里。支持 DeepSeek、通义千问、Kimi、OpenAI、Ollama 等。</span>
+        <button class="primary" id="setup-goto" type="button">去设置模型</button>
+        <button class="ghost" id="setup-examples" type="button">先看做好的示例</button>
       </div>
       <div id="draft-banner" class="draft-banner" role="status" hidden></div>
       <div id="run-banner" class="draft-banner" role="status" hidden></div>

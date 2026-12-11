@@ -9,9 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { PROVIDERS, findProvider } from './src/models.js';
 import { loadConfig, saveConfig, resolveModelConfig, publicConfig, dataDir, configFile } from './src/config.js';
 import { createModel, ping } from './src/llm.js';
-import { comprehend, writeScript, planFigure, critiqueFigure, reviewBook, verifyClaims, buildGlossary, mergeGlossary, researchTopic, planTopicOutline, planTrajectory, planTrajectoryFigures, verifyTrajectory, reviewFigureVisual, planSceneMetaphor, buildFusionPrompt, verifyFigureLabels, REPORT_DETAIL_GUIDE } from './src/pipeline/stages.js';
-import { generateImage } from './src/imagegen.js';
-import { composeScene } from './src/scene-compose.js';
+import { comprehend, writeScript, planFigure, critiqueFigure, reviewBook, verifyClaims, buildGlossary, mergeGlossary, researchTopic, planTopicOutline, planTrajectory, planTrajectoryFigures, verifyTrajectory, reviewFigureVisual, planSceneMetaphor, REPORT_DETAIL_GUIDE } from './src/pipeline/stages.js';
+import { generateSceneFigure } from './src/pipeline/scene.js';
 import { buildMarkdownBundle } from './src/markdown.js';
 import { buildFolioLayoutBundle } from './src/folio-layout.js';
 import { rasterizeSvg, captureLongImage } from './src/raster.js';
@@ -52,7 +51,7 @@ const bookStore = new Map();
 const runningBooks = new Set();
 const runningJobs = new Set();
 const MAX_CHAPTER_CHARS = 60000;
-const DOC_VERSION = 9; // v9: 纯文字报告放宽版面（body 带 data-mode），长链接允许换行
+const DOC_VERSION = 10; // v10: 报告编辑条默认隐藏（阅读态不再遮挡正文），可 Escape 退出
 // 改动 src/pipeline/prompts.js 时手动 +1，避免旧缓存把新提示词顶掉。
 const PROMPT_VERSION = 'p9';
 const MAX_SECTIONS = 20;
@@ -298,31 +297,6 @@ async function restoreLatestJobSnapshot(jobId, file = '') {
   return { job, reason: data.reason || '', at: data.at || 0 };
 }
 
-async function writeJobOutput(job) {
-  if (!job?.script) return;
-  const doc = composeDocument({
-    title: job.title,
-    understanding: job.understanding,
-    script: job.script,
-    figures: job.figures,
-    depth: '学习',
-    model: job.config?.model || '',
-    brief: job.brief,
-  });
-  const url = `/out/generated-${job.id}-study.html`;
-  await writeFile(
-    path.join(outDir, `generated-${job.id}-study.html`),
-    renderWebDoc(doc, { title: job.title, description: doc.dek }),
-    'utf8',
-  );
-  job.urls = { doc: url, study: url };
-  job.sections = doc.sections.length;
-  job.reading = { minutes: doc.meta.readMinutes };
-  job.docVersion = DOC_VERSION;
-  job.warnings = [...new Set(doc.warnings)];
-  await saveJob(job);
-}
-
 async function saveBook(book) {
   await mkdir(booksDir, { recursive: true });
   const file = path.join(booksDir, `${book.id}.json`);
@@ -495,6 +469,7 @@ async function runBook(book) {
         glossary,
         bookId: book.id,
         log: [],
+        ...(book.noFigures ? { noFigures: true } : {}),
       };
       jobs.set(jobId, job);
       await saveJob(job);
@@ -586,8 +561,10 @@ async function listGeneratedFiles() {
   }
 }
 
-async function writeJobBook(job) {
-  const doc = composeDocument({
+// 统一重渲染入口：按 job.output 选模板，报告不会被覆写成长文版式
+// 长文 / 报告共用的文档合装（纯本地排版，不调模型）
+function docForJob(job) {
+  return composeDocument({
     title: job.title,
     understanding: job.understanding,
     script: job.script,
@@ -597,20 +574,50 @@ async function writeJobBook(job) {
     brief: job.brief,
     claims: job.claims,
   });
+}
+
+function reportMetaFor(job, doc, { publicCopy = false } = {}) {
+  return {
+    title: job.title,
+    mode: ['brief', 'text'].includes(job.reportMode) ? job.reportMode : 'standard',
+    platformName: job.source?.platformName || '',
+    sourceUrl: job.source?.url || '',
+    dek: doc.dek,
+    // 不传 jobId 就不注入「编辑 / 导出长图」和 /api/ 脚本 —— 对外静态版靠这个
+    jobId: publicCopy ? '' : job.id,
+  };
+}
+
+// 对外可用的报告 HTML：离线双击或发 CDN 都不会出现本地编辑按钮
+function publicReportHtml(job) {
+  if (!job?.script) return '';
+  const doc = docForJob(job);
+  return renderReport(doc, reportMetaFor(job, doc, { publicCopy: true }));
+}
+
+async function rerenderJob(job) {
+  if (job.output === 'trajectory' && job.trajectory) {
+    await writeFile(path.join(outDir, `trajectory-${job.id}.html`), renderTrajectory(job.trajectory, {
+      title: job.trajectory.title,
+      ogImage: job.trajectory.ogImage,
+    }), 'utf8');
+    job.docVersion = DOC_VERSION;
+    await saveJob(job);
+    return;
+  }
+  if (!job.script) return;
+  await writeJobBook(job);
+}
+
+async function writeJobBook(job) {
+  const doc = docForJob(job);
   job.sections = doc.sections.length;
   job.reading = { minutes: doc.meta.readMinutes };
   job.warnings = [...new Set(doc.warnings)];
   if (job.output === 'report') {
     await writeFile(
       path.join(outDir, `report-${job.id}.html`),
-      renderReport(doc, {
-        title: job.title,
-        mode: ['brief', 'text'].includes(job.reportMode) ? job.reportMode : 'standard',
-        platformName: job.source?.platformName || '',
-        sourceUrl: job.source?.url || '',
-        dek: doc.dek,
-          jobId: job.id,
-      }),
+      renderReport(doc, reportMetaFor(job, doc)),
       'utf8',
     );
     job.urls = { doc: `/out/report-${job.id}.html`, report: `/out/report-${job.id}.html` };
@@ -727,7 +734,7 @@ async function runTopicResearch(job, signal) {
         // 复用同一次运行：直接调轨迹流程（它自己会 runningJobs.delete）。
         runningJobs.delete(job.id);
         runningJobs.add(job.id);
-        return runTopicTrajectory(job, {}, signal);
+        return runTopicTrajectory(job, {}, signal, { withFigures: job.auto?.withFigures !== false });
       }
       job.stage = '规划视觉提纲';
       pushJobLog(job, '一键模式：继续规划提纲');
@@ -891,7 +898,7 @@ function fallbackTrajectoryFigures(trajectory) {
   return out;
 }
 
-async function runTopicTrajectory(job, { sectionCount = 0 } = {}, signal) {
+async function runTopicTrajectory(job, { sectionCount = 0 } = {}, signal, { withFigures = true } = {}) {
   try {
     if (!job.brief) throw new Error('还没有知识简报');
     job.status = 'running';
@@ -914,6 +921,10 @@ async function runTopicTrajectory(job, { sectionCount = 0 } = {}, signal) {
       },
     });
     if (job.cancelRequested) throw new Error('已取消');
+    if (!withFigures && (trajectory.figures || []).length) {
+      trajectory.figures = [];
+      pushJobLog(job, '已关闭配图：本次不生成轨迹图解');
+    }
     const check = checkTrajectory(trajectory);
     trajectory.check = check;
     for (const issue of check.issues) {
@@ -1179,52 +1190,18 @@ async function runJob(job, signal) {
                   ...(imgCfg.negativePrompt ? { negative_prompt: imgCfg.negativePrompt } : {}),
                   prompt_extend: true,
                 };
-                const reviewer = await createVisualReviewer(job, cfg, signal);
                 const checkModel = reviewer?.active ? reviewer.model : model;
-                // 标签落点：优先用模型给的 labels（新），没有就用 annotations 的文字。
-                const labelList = (meta.labels && meta.labels.length)
-                  ? meta.labels.map((t) => ({ text: t }))
-                  : (meta.annotations || []).map((a) => ({ text: a.text }));
-
                 // 融合版：图内短标签直接画进图，生图后逐字校验；带字只试 1 次，
                 // 不过就回退「无字画面 + 程序叠加批注」。每张图最坏 2 次生图，批量也不会炸。
-                let best = null;
-                let textOk = false;
-                if (labelList.length) {
-                  const prompt = buildFusionPrompt({ ...meta, labels: labelList });
-                  const { dataUri } = await generateImage(imgCfg, prompt, { extra });
-                  best = { dataUri, labelList };
-                  // 校验带超时：视觉模型偶尔慢，不能挂住整张图。
-                  const check = await Promise.race([
-                    verifyFigureLabels(checkModel, dataUri, labelList),
-                    new Promise((r) => setTimeout(() => r({ exact_ok: true, wrong: [] }), 45000)),
-                  ]).catch(() => ({ exact_ok: true, wrong: [] }));
-                  if (check.exact_ok) textOk = true;
-                  else push(`图 ${i + 1} 图内标签未过校对，回退无字画面`);
-                }
-
-                // 没有标签、或带标签未过校对：退回「无文字生图 + SVG 叠加批注」兜底。
-                let finalFig;
-                if (best && textOk) {
-                  finalFig = { image: best.dataUri, annotations: [], metaphor: meta.metaphor || '', labels: labelList.map((l) => l.text) };
-                } else if (best && labelList.length) {
-                  // 图内文字始终不对：改用无字画面，批注靠 SVG 精确叠在九宫格上。
-                  const plain = await generateImage(imgCfg, buildScenePrompt({ ...meta }), { extra }).catch(() => null);
-                  const src = plain?.dataUri || best.dataUri;
-                  const composed = composeScene(src, meta.annotations || labelList.map((l) => ({ text: l.text, anchor: 'center-bottom' })), size);
-                  finalFig = { image: src, composedSvg: composed.svg, annotations: meta.annotations || [], metaphor: meta.metaphor || '' };
-                  push(`图 ${i + 1} 图内标签不达标，回退无字画面 + 程序叠加批注`);
-                } else {
-                  // 没给出标签：直接无字画面
-                  const composed = composeScene(best?.dataUri || '', meta.annotations || [], size);
-                  finalFig = { image: best?.dataUri || '', composedSvg: composed.svg, annotations: meta.annotations || [], metaphor: meta.metaphor || '' };
-                }
-
+                const finalFig = await generateSceneFigure(meta, {
+                  imgCfg, size, extra, checkModel,
+                  onNote: (msg) => push(`图 ${i + 1} ${msg}`),
+                });
                 const imgFields = { ...finalFig };
                 r.figure = { ...r.figure, ...imgFields, caption: r.figure.caption || meta.subject || '' };
                 sceneCache[i] = imgFields;
                 if (meta.metaphor) usedMetaphors.add(meta.metaphor);
-                push(`图 ${i + 1} 场景生图完成：${meta.metaphor || meta.subject || ''}（${textOk ? '图内标签已逐字校对' : '无字/叠加'}）`);
+                push(`图 ${i + 1} 场景生图完成：${meta.metaphor || meta.subject || ''}（${finalFig.labels ? '图内标签已逐字校对' : '无字/叠加'}）`);
               } catch (err) {
                 delete r.figure.image;
                 delete r.figure.composedSvg;
@@ -1466,45 +1443,9 @@ async function runJob(job, signal) {
 async function refreshDocs() {
   for (const job of jobs.values()) {
     if (job.docVersion === DOC_VERSION) continue;
-    if (job.output === 'trajectory' && job.trajectory) {
-      try {
-        await writeFile(path.join(outDir, `trajectory-${job.id}.html`), renderTrajectory(job.trajectory, {
-          title: job.trajectory.title,
-          ogImage: job.trajectory.ogImage,
-        }), 'utf8');
-        job.docVersion = DOC_VERSION;
-        await saveJob(job);
-      } catch {
-        /* 旧轨迹渲染失败时保留原文件 */
-      }
-      continue;
-    }
-    if (!job.script) continue;
+    if (!job.script && !(job.output === 'trajectory' && job.trajectory)) continue;
     try {
-      if (job.output === 'report') {
-        const doc = composeDocument({
-          title: job.title,
-          understanding: job.understanding,
-          script: job.script,
-          figures: job.figures,
-          depth: '学习',
-          model: job.config?.model || '',
-          brief: job.brief,
-          claims: job.claims,
-        });
-        await writeFile(path.join(outDir, `report-${job.id}.html`), renderReport(doc, {
-          title: job.title,
-          mode: ['brief', 'text'].includes(job.reportMode) ? job.reportMode : 'standard',
-          platformName: job.source?.platformName || '',
-          sourceUrl: job.source?.url || '',
-          dek: doc.dek,
-          jobId: job.id,
-        }), 'utf8');
-        job.docVersion = DOC_VERSION;
-        await saveJob(job);
-      } else {
-        await writeJobBook(job);
-      }
+      await rerenderJob(job);
     } catch {
       /* 旧任务渲染失败时保留原文件 */
     }
@@ -1642,7 +1583,7 @@ const server = http.createServer(async (req, res) => {
       try {
         const result = isTrajectory
           ? await publishTrajectory({ job, cfg, outDir })
-          : await publishWebdoc({ job, cfg, outDir });
+          : await publishWebdoc({ job, cfg, outDir, html: job.output === 'report' ? publicReportHtml(job) : '' });
         job.qiniu = { url: result.url, keys: result.keys, publishedAt: new Date().toISOString(), kind: isTrajectory ? 'trajectory' : 'webdoc' };
         await saveJob(job);
         // 顺手登记到 folio 的外链作品墙（人生轨迹 / 影音观止）。
@@ -1756,6 +1697,7 @@ const server = http.createServer(async (req, res) => {
         id,
         title: String(body.title || '未命名').slice(0, 80),
         style: ['standard', 'rich', 'minimal'].includes(body.style) ? body.style : 'standard',
+        noFigures: Boolean(body.noFigures),
         status: 'running',
         chapters: chapters.map((c) => ({ ...c, status: 'pending' })),
         log: [],
@@ -1821,7 +1763,7 @@ const server = http.createServer(async (req, res) => {
       const removed = job.script.blocks.splice(index, 1)[0];
       if (Array.isArray(job.figures)) job.figures.splice(index, 1);
       await saveJob(job);
-      await writeJobOutput(job);
+      await rerenderJob(job);
       const cfg = await resolveModelConfig();
       const pages = await assembleBook(book, cfg);
       return send(res, 200, { removed: index, title: removed?.title || '', pages, duplicates: book.duplicates || [] });
@@ -1951,7 +1893,7 @@ const server = http.createServer(async (req, res) => {
       if (chapters.length === 0) return send(res, 400, { error: '没有可发布的篇章' });
       const cfg = await loadConfig();
       if (!cfg.folioBaseUrl || !cfg.folioToken) {
-        return send(res, 400, { error: '先在「模型与 Key」页填好 Folio 地址和 token' });
+        return send(res, 400, { error: '先在「设置」页填好 Folio 地址和 token' });
       }
       try {
         const mode = cfg.folioMode === 'book' ? 'book' : 'series';
@@ -2118,6 +2060,23 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const id = String(body.id || '').replace(/[^a-z0-9]/g, '');
+      const job = jobs.get(id);
+      if (job?.output === 'report') {
+        // 报告：打包不带本地编辑控件的静态版，离线双击就能看
+        const html = publicReportHtml(job);
+        if (!html) return send(res, 404, { error: '这篇报告还没生成好' });
+        try {
+          const zip = new JSZip();
+          zip.file(`report-${id}.html`, html);
+          zip.file('report.css', await readFile(path.join(outDir, 'report.css')));
+          zip.file('LXGWWenKai-subset.woff2', await readFile(path.join(outDir, 'LXGWWenKai-subset.woff2')));
+          zip.file('README.txt', `墨卷报告离线包\n打开 report-${id}.html 即可阅读，样式与字体都在同一个文件夹里，无需联网。\n`);
+          await sendZip(res, `report-${id}.zip`, zip);
+          return undefined;
+        } catch {
+          return send(res, 404, { error: '导出失败' });
+        }
+      }
       const htmlName = `generated-${id}-study.html`;
       try {
         await sendStaticZip(res, `book-${id}.zip`, [
@@ -2135,6 +2094,10 @@ const server = http.createServer(async (req, res) => {
       const body = await readJSON(req);
       const topic = String(body.topic || '').trim().slice(0, 120);
       if (topic.length < 2) return send(res, 400, { error: '主题太短，至少写一个完整名词' });
+      const cfg0 = await resolveModelConfig();
+      if (!cfg0.apiKey && cfg0.provider !== 'ollama') {
+        return send(res, 400, { error: '还没有配置模型 API Key，请先在「设置」页填写并测试连接。', code: 'NO_API_KEY' });
+      }
       const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
       const style = ['standard', 'rich', 'minimal'].includes(body.style) ? body.style : 'standard';
       const sectionCount = Math.max(6, Math.min(MAX_SECTIONS, Number(body.sectionCount) || 8));
@@ -2215,7 +2178,7 @@ const server = http.createServer(async (req, res) => {
       job.trajectoryStopCount = sectionCount;
       job.trajectoryTheme = theme;
       job.cancelRequested = false;
-      spawnClaimed(job, (j, s) => runTopicTrajectory(j, { sectionCount }, s));
+      spawnClaimed(job, (j, s) => runTopicTrajectory(j, { sectionCount }, s, { withFigures: j.noFigures !== true }));
       return send(res, 200, { jobId: job.id });
     }
 
@@ -2443,6 +2406,10 @@ const server = http.createServer(async (req, res) => {
         if (!book) return send(res, 404, { error: '没有这个合集' });
         return send(res, 200, { done: true, url: `/out/${book.file}` });
       }
+      const cfg0 = await resolveModelConfig();
+      if (!cfg0.apiKey && cfg0.provider !== 'ollama') {
+        return send(res, 400, { error: '还没有配置模型 API Key，请先在「设置」页填写并测试连接。', code: 'NO_API_KEY' });
+      }
       const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
       const rawText = String(body.text || '');
       const text = rawText.slice(0, MAX_CHAPTER_CHARS);
@@ -2464,9 +2431,9 @@ const server = http.createServer(async (req, res) => {
               reportMode: ['brief', 'text'].includes(body.reportMode) ? body.reportMode : 'standard',
               source: body.sourceMeta || null,
               approved: true, // 转写稿已由用户在输入框确认过，报告一键生成、不再停提纲
-              ...(body.noFigures ? { noFigures: true } : {}),
             }
           : {}),
+        ...(body.noFigures ? { noFigures: true } : {}),
       };
       if (tooManyRunning(res)) return;
       runningJobs.add(id);
@@ -2687,7 +2654,7 @@ const server = http.createServer(async (req, res) => {
       await snapshotJob(job, 'select-figure');
       job.figures[index] = sanitizeFigure(body.figure);
       await writeJobBook(job);
-      return send(res, 200, { url: job.urls.study });
+      return send(res, 200, { url: job.urls.doc || job.urls.report || job.urls.study });
     }
 
     const regenMatch = url.pathname.match(/^\/api\/job\/([a-z0-9]+)\/regenerate$/);
@@ -2751,7 +2718,7 @@ const server = http.createServer(async (req, res) => {
       runningJobs.add(job.id);
       if (job.mode === 'topic' && !job.script) {
         job.cancelRequested = false;
-        if (job.output === 'trajectory') spawnClaimed(job, (j, s) => runTopicTrajectory(j, {}, s));
+        if (job.output === 'trajectory') spawnClaimed(job, (j, s) => runTopicTrajectory(j, {}, s, { withFigures: j.noFigures !== true }));
         else if (job.brief) spawnClaimed(job, (j, s) => runTopicOutline(j, {}, s));
         else spawnClaimed(job, runTopicResearch);
         return send(res, 200, { jobId: job.id });
@@ -2788,7 +2755,7 @@ const server = http.createServer(async (req, res) => {
       try {
         const body = await readJSON(req).catch(() => ({}));
         const restored = await restoreLatestJobSnapshot(job.id, String(body.file || ''));
-        await writeJobOutput(restored.job);
+        await rerenderJob(restored.job);
         let bookUrl = null;
         if (restored.job.bookId) {
           const book = bookStore.get(restored.job.bookId);
@@ -2861,11 +2828,19 @@ const server = http.createServer(async (req, res) => {
       jobs.delete(id);
       await rm(path.join(jobsDir, `${id}.json`), { force: true }).catch(() => {});
       await rm(path.join(snapshotsDir, id), { recursive: true, force: true }).catch(() => {});
+      // 快照是平铺文件 ${stamp}-${id}-${reason}.json，不是子目录
+      for (const f of await readdir(snapshotsDir).catch(() => [])) {
+        if (f.endsWith('.json') && f.includes(`-${id}-`)) {
+          await rm(path.join(snapshotsDir, f), { force: true }).catch(() => {});
+        }
+      }
       for (const name of [
         `generated-${id}-study.html`,
         `generated-${id}-commute.html`,
         `trajectory-${id}.html`,
         `trajectory-${id}-og.png`,
+        `report-${id}.html`,
+        `og-${id}.png`,
       ]) {
         await rm(path.join(outDir, name), { force: true }).catch(() => {});
       }

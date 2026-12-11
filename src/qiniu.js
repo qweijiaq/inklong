@@ -100,16 +100,23 @@ export async function testQiniu(raw) {
   throw new Error(`查询 bucket 失败：${lookupError.message}`);
 }
 
-export async function publishWebdoc({ job, cfg, outDir }) {
+/**
+ * 发布长文 / 报告到七牛。
+ * @param {{ job:object, cfg:object, outDir:string, html?:string }} params
+ *   html 传入时用它（报告的对外静态版，不带本地编辑控件）；否则读本地成品文件。
+ */
+export async function publishWebdoc({ job, cfg, outDir, html = '' }) {
   const q = normalizeQiniu(cfg);
   if (!qiniuReady(q)) throw new Error('七牛配置不完整：需要 AccessKey、SecretKey、bucket 和公开域名');
   const isReport = job.output === 'report';
   const htmlName = isReport ? `report-${job.id}.html` : `generated-${job.id}-study.html`;
   const htmlPath = path.join(outDir, htmlName);
-  try {
-    await stat(htmlPath);
-  } catch {
-    throw new Error(isReport ? '这篇报告还没生成好' : '还没有生成好的长文页面');
+  if (!html) {
+    try {
+      await stat(htmlPath);
+    } catch {
+      throw new Error(isReport ? '这篇报告还没生成好' : '还没有生成好的长文页面');
+    }
   }
 
   const mac = new qiniu.auth.digest.Mac(q.accessKey, q.secretKey);
@@ -119,8 +126,8 @@ export async function publishWebdoc({ job, cfg, outDir }) {
   const indexUrl = `${base}/${dir}/index.html`;
   const cssName = isReport ? 'report.css' : 'webdoc.css';
 
-  // 插图是内联 SVG，只需外链 webdoc.css 与字体；OG 若存在则改写为站内地址。
-  let html = await readFile(htmlPath, 'utf8');
+  // 插图是内联 SVG，只需外链 css 与字体；OG 若存在则改写为站内地址。
+  let markup = html || await readFile(htmlPath, 'utf8');
   const ogPath = job.ogImage ? path.join(outDir, path.basename(job.ogImage)) : '';
   let hasOg = false;
   try {
@@ -130,13 +137,13 @@ export async function publishWebdoc({ job, cfg, outDir }) {
   }
   if (hasOg) {
     const ogUrl = `${base}/${dir}/og.png`;
-    html = html.replace(/<meta property="og:image" content="[^"]*">/, `<meta property="og:image" content="${ogUrl}">`);
+    markup = markup.replace(/<meta property="og:image" content="[^"]*">/, `<meta property="og:image" content="${ogUrl}">`);
   } else {
-    html = html.replace(/<meta property="og:image"[^>]*>\s*/g, '').replace(/<meta property="og:image:width"[^>]*>\s*/g, '').replace(/<meta property="og:image:height"[^>]*>\s*/g, '');
+    markup = markup.replace(/<meta property="og:image"[^>]*>\s*/g, '').replace(/<meta property="og:image:width"[^>]*>\s*/g, '').replace(/<meta property="og:image:height"[^>]*>\s*/g, '');
   }
 
   const tempHtml = path.join(os.tmpdir(), `qiniu-webdoc-${job.id}-${Date.now()}.html`);
-  await writeFile(tempHtml, html, 'utf8');
+  await writeFile(tempHtml, markup, 'utf8');
   try {
     const uploaded = [];
     await putFile({ mac, zone, bucket: q.bucket, key: `${dir}/index.html`, filePath: tempHtml, mimeType: 'text/html; charset=utf-8' });

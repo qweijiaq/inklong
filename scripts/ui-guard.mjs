@@ -208,15 +208,15 @@ async function run(width, height, label) {
     try {
       await frame.waitForSelector('.rp-tool', { timeout: 15000 });
       await frame.addScriptTag({ content: HELPERS });
-      const doc = await frame.evaluate(() => {
+      const probe = () => frame.evaluate(() => {
         const tools = [...document.querySelectorAll('.rp-tool')].filter(window.__ui.visible);
         const bar = document.querySelector('.rp-editbar');
         const hint = document.querySelector('.rp-editbar__hint');
         return {
           url: location.href,
-          vw: window.innerWidth,
           overflow: window.__ui.overflow(),
           tools: tools.map((t) => ({ text: t.textContent.trim(), lines: window.__ui.lines(t) })),
+          barVisible: Boolean(bar && window.__ui.visible(bar)),
           bar: bar && window.__ui.visible(bar)
             ? {
                 left: Math.round(bar.getBoundingClientRect().left),
@@ -226,16 +226,31 @@ async function run(width, height, label) {
           hintLines: hint && window.__ui.visible(hint) ? window.__ui.lines(hint) : null,
         };
       });
-      if (doc.overflow > 1) fail(where('preview'), `输出页横向溢出 ${doc.overflow}px`);
-      if (!doc.tools.length) fail(where('preview'), '输出页没有可见的 .rp-tool，无证据');
-      for (const t of doc.tools) if (t.lines !== 1) fail(where('preview'), `输出页工具「${t.text}」折成 ${t.lines} 行`);
-      if (!doc.bar) fail(where('preview'), '输出页浮动编辑条不可见，无证据');
-      else {
-        if (doc.bar.left < 0 || doc.bar.right < 0) fail(where('preview'), `浮动编辑条出界 left=${doc.bar.left} right=${doc.bar.right}`);
-        else note(where('preview'), `浮动编辑条在视口内（左右余量 ${doc.bar.left}/${doc.bar.right}px）`);
-      }
-      if (doc.hintLines !== null && doc.hintLines !== 1) fail(where('preview'), `编辑条提示折成 ${doc.hintLines} 行`);
-      note(where('preview'), `预览加载 ${doc.url}`);
+
+      // 阅读态：底部编辑条必须藏着（.rp-editbar 是 flex，曾经盖掉 [hidden] 常驻遮挡画面）
+      const idle = await probe();
+      if (idle.overflow > 1) fail(where('preview'), `输出页横向溢出 ${idle.overflow}px`);
+      if (!idle.tools.length) fail(where('preview'), '输出页没有可见的 .rp-tool，无证据');
+      for (const t of idle.tools) if (t.lines !== 1) fail(where('preview'), `输出页工具「${t.text}」折成 ${t.lines} 行`);
+      if (idle.barVisible) fail(where('preview'), '阅读态下浮动编辑条不该出现');
+      else note(where('preview'), '阅读态编辑条隐藏（点「编辑」才出现）');
+
+      // 编辑态：出现、不越界、提示单行（用脚本触发，避开半透明工具栏在窄屏的命中问题）
+      await frame.evaluate(() => document.getElementById('rp-edit').click());
+      await frame.waitForTimeout(250);
+      const editing = await probe();
+      if (!editing.barVisible) fail(where('preview'), '点「编辑」后编辑条没出现，无证据');
+      else if (editing.bar.left < 0 || editing.bar.right < 0) fail(where('preview'), `编辑条出界 left=${editing.bar.left} right=${editing.bar.right}`);
+      else note(where('preview'), `编辑态编辑条在视口内（左右余量 ${editing.bar.left}/${editing.bar.right}px）`);
+      if (editing.hintLines !== null && editing.hintLines !== 1) fail(where('preview'), `编辑条提示折成 ${editing.hintLines} 行`);
+
+      // Escape 退出编辑态
+      await frame.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      await frame.waitForTimeout(250);
+      const after = await probe();
+      if (after.barVisible) fail(where('preview'), '按 Escape 后编辑条没收回');
+      else note(where('preview'), 'Escape 可退出编辑态');
+      note(where('preview'), `预览加载 ${idle.url}`);
     } catch (e) {
       fail(where('preview'), `预览 iframe 检查失败：${e.message.split('\n')[0]}`);
     }

@@ -904,7 +904,7 @@ const STRUCTURE_EN = {
 };
 
 // 用固定模板拼英文生图 prompt，保证视觉 DNA 稳定（不靠模型一次写对）。
-function buildScenePrompt(data) {
+export function buildScenePrompt(data) {
   const structure = STRUCTURE_EN[data.structure] || STRUCTURE_EN.metaphor;
   const objects = (data.objects || []).slice(0, 2).join(' / ');
   return [

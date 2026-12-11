@@ -4,31 +4,37 @@
   font-display: swap;
 }
 
-/* 输出页统一视觉：纯白底、单强调色、可读性优先（正文用系统无衬线），标题保留一点手写气质。
-   只用亮色一套，不跟系统深色。 */
+/* 墨卷精读报告 · 高定出版阅读版式
+   温润画廊纸面 (#fcfbf7) · 威尼斯陶土橙单一强调色 (#b0512a) · 屏读优先无衬线排版。 */
 :root {
-  --paper: #ffffff;
-  --paper-deep: #f6f5f2;
-  --ink: #1a1a17;
-  --ink-soft: #45443d;
-  --ink-faint: #7d7a70;
-  --line: #e6e3da;
-  --line-strong: #cfcabc;
-  --accent: #b4562f;          /* 陶土橙：与轨迹/插图的主色同一族 */
-  --accent-soft: #f5e7dd;
+  --paper: #fcfbf7;
+  --paper-deep: #f4f2eb;
+  --surface: #ffffff;
+  --ink: #191916;
+  --ink-soft: #48463e;
+  --ink-faint: #747065;
+  --line: rgba(25, 25, 22, 0.09);
+  --line-strong: rgba(25, 25, 22, 0.17);
+  --accent: #b0512a;
+  --accent-strong: #8f3d1c;
+  --accent-soft: #f7e8df;
   --danger: #a64232;
-  /* 全站统一用系统无衬线：可读性最好，标题也不再用手写体 */
   --hand: 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Microsoft YaHei', -apple-system, system-ui, sans-serif;
-  /* 正文用系统无衬线：中文屏幕可读性最好的是苹方/思源黑，比文楷更清晰、更省眼 */
   --serif: 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Microsoft YaHei', -apple-system, system-ui, sans-serif;
-  --sans: 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK', -apple-system, system-ui, sans-serif;
-  --measure: 46rem;
+  --sans: 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', -apple-system, system-ui, sans-serif;
+  --measure: 45rem;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   color-scheme: light;
 }
 
 * { box-sizing: border-box; }
+/* .rp-editbar 是 display:flex，会盖掉浏览器对 [hidden] 的默认隐藏 */
+[hidden] { display: none !important; }
 
-html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+}
 
 body {
   margin: 0;
@@ -36,65 +42,110 @@ body {
   color: var(--ink);
   font-family: var(--serif);
   font-size: clamp(16.5px, 1.15vw, 18px);
-  line-height: 1.8;
+  line-height: 1.84;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
-::selection { background: var(--accent-soft); }
+::selection { background: var(--accent-soft); color: var(--ink); }
 
-/* 顶部阅读进度：一条极细的陶土橙线，别无他物 */
-.read-progress { position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 20; }
-.read-progress i { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: 0 50%; }
+* { scrollbar-width: thin; scrollbar-color: rgba(25, 25, 22, 0.18) transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+  background-color: rgba(25, 25, 22, 0.18);
+}
+*::-webkit-scrollbar-thumb:hover { background-color: rgba(25, 25, 22, 0.34); }
+
+/* 顶部阅读进度：纤细温润的陶土橙丝线 */
+.read-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  z-index: 20;
+  pointer-events: none;
+}
+.read-progress i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), #cc6d44);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform 0.1s linear;
+}
 
 .rp {
   max-width: 52rem;
   margin: 0 auto;
-  padding: clamp(56px, 11vh, 140px) clamp(20px, 5vw, 40px) clamp(80px, 12vh, 140px);
+  padding: clamp(60px, 11vh, 144px) clamp(20px, 5vw, 44px) clamp(88px, 12vh, 148px);
 }
 
 /* 纯文字报告没有图占位，桌面端放宽版面。
-   版宽用 em 定：1 个汉字 ≈ 1em，46em 就是每行 46 字，中文再长就找不到行首。
-   屏幕越宽字号越大，于是行也越宽——宽度来自字号，不牺牲行长。 */
+   版宽用 em 定：1 个汉字 ≈ 1em，46em 即每行 46 字，保持 40–48 字黄金可读区间。 */
 body[data-mode="text"] {
   --measure: 46em;
   font-size: clamp(17px, 1.25vw, 20px);
 }
 body[data-mode="text"] .rp { max-width: 66rem; }
 
-/* —— 封面区：更强的首屏，编辑感 —— */
+/* —— 封面区：克制大气的画报开篇 —— */
 .rp-hero {
   position: relative;
-  padding-bottom: clamp(34px, 5vh, 52px);
-  margin-bottom: clamp(40px, 6vh, 64px);
+  padding-bottom: clamp(36px, 5.5vh, 56px);
+  margin-bottom: clamp(44px, 6.5vh, 72px);
   border-bottom: 1px solid var(--line);
 }
 .rp-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font-family: var(--sans);
-  font-size: 12px;
-  letter-spacing: .32em;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.3em;
   color: var(--accent);
   text-transform: uppercase;
+}
+.rp-hero .rp-kicker::before {
+  content: "";
+  display: inline-block;
+  width: 22px;
+  height: 1.5px;
+  border-radius: 2px;
+  background: var(--accent);
 }
 .rp-hero h1 {
   font-family: var(--hand);
   font-weight: 700;
-  font-size: clamp(34px, 6.2vw, 62px);
-  line-height: 1.2;
-  letter-spacing: -.02em;
-  margin: 20px 0 22px;
-  max-width: 16em;
+  font-size: clamp(32px, 5.8vw, 58px);
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  margin: 22px 0 24px;
+  max-width: 17em;
+  text-wrap: balance;
 }
 .rp-dek {
-  font-size: clamp(15px, 1.7vw, 18px);
+  font-size: clamp(15.5px, 1.65vw, 18.5px);
   color: var(--ink-soft);
-  line-height: 1.85;
-  margin: 0 0 26px;
-  max-width: 34em;
+  line-height: 1.86;
+  margin: 0 0 28px;
+  max-width: 35em;
 }
 .rp-meta {
-  display: flex; flex-wrap: wrap; gap: 8px 22px;
-  font-family: var(--sans); font-size: 12.5px; color: var(--ink-faint);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 22px;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
   padding-top: 22px;
   border-top: 1px solid var(--line);
 }
@@ -102,135 +153,226 @@ body[data-mode="text"] .rp { max-width: 66rem; }
 
 /* —— 正文小节 —— */
 .rp-body { display: block; }
-.rp-section { margin: 0 0 clamp(64px, 9vh, 110px); }
+.rp-section {
+  margin: 0 0 clamp(68px, 9.5vh, 118px);
+}
 .rp-sec-head {
-  display: flex; align-items: baseline; gap: 16px;
-  margin-bottom: 10px;
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  margin-bottom: 12px;
 }
 .rp-no {
   font-family: var(--hand);
-  font-size: clamp(34px, 4.4vw, 46px);
+  font-size: clamp(32px, 4.2vw, 44px);
   font-weight: 700;
-  line-height: .9;
-  letter-spacing: -.02em;
-  color: var(--ink-faint);
+  line-height: 0.92;
+  letter-spacing: -0.03em;
+  color: rgba(176, 81, 42, 0.34);
   font-variant-numeric: tabular-nums;
   flex: 0 0 auto;
 }
 .rp-section h2 {
   font-family: var(--hand);
   font-weight: 600;
-  font-size: clamp(23px, 3.1vw, 32px);
-  line-height: 1.3;
+  font-size: clamp(23px, 3vw, 31px);
+  line-height: 1.28;
   margin: 0;
-  letter-spacing: -.01em;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
 }
 .rp-claim {
-  font-size: clamp(17px, 1.9vw, 20px);
+  font-size: clamp(17px, 1.85vw, 20px);
   font-weight: 600;
   color: var(--ink);
-  line-height: 1.66;
-  margin: 20px 0 24px;
-  max-width: 30em;
+  line-height: 1.68;
+  margin: 20px 0 26px;
+  max-width: 32em;
+  letter-spacing: -0.01em;
 }
 .rp-prose { max-width: var(--measure); }
-.rp-prose p { margin: 0 0 1.25em; overflow-wrap: anywhere; }
-/* 长链接（带 token 的分享链接动辄两三百字）不许把页面撑宽 */
-.rp-dek, .rp-claim, .rp-def, .rp-check, .rp-remember, .rp-sources li, .rp-uncertain p { overflow-wrap: anywhere; }
+.rp-prose p {
+  margin: 0 0 1.3em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+/* 长链接（带 token 的分享链接）严格换行不撑宽 */
+.rp-dek,
+.rp-claim,
+.rp-def,
+.rp-check,
+.rp-remember,
+.rp-brief-claim,
+.rp-brief-note,
+.rp-sources li,
+.rp-uncertain p { overflow-wrap: anywhere; }
 .rp-prose p:last-child { margin-bottom: 0; }
 
-/* 要点：不用卡片边框，只用一条陶土橙竖线 + 浅底 */
+/* 要点块：温润浅陶土晕染 + 纤细圆角竖线 */
 .rp-def {
   position: relative;
   margin: 36px 0;
-  padding: 3px 0 3px 24px;
+  padding: 16px 22px 16px 24px;
+  border-radius: 0 12px 12px 0;
+  background: rgba(176, 81, 42, 0.042);
   color: var(--ink);
-  font-size: 1em;
+  font-size: 0.98em;
   line-height: 1.85;
   max-width: var(--measure);
 }
 .rp-def::before {
-  content: ""; position: absolute; left: 0; top: 3px; bottom: 3px;
-  width: 3px; border-radius: 2px; background: var(--accent);
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--accent);
 }
 .rp-def b {
   display: block;
-  font-family: var(--sans); font-size: 11px; font-weight: 600;
-  letter-spacing: .22em; color: var(--accent);
-  margin-bottom: 8px;
+  font-family: var(--sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  color: var(--accent);
+  margin-bottom: 7px;
 }
-/* 记住这句：居中留白，做节奏分隔 */
+
+/* 记住这句：居中留白与纤细装饰线，形成章节收束节奏 */
 .rp-remember {
   font-family: var(--serif);
-  font-size: clamp(18px, 2.1vw, 22px);
+  font-size: clamp(18px, 2.05vw, 22px);
   font-weight: 500;
-  line-height: 1.72;
+  line-height: 1.74;
   color: var(--ink);
   text-align: center;
-  margin: clamp(52px, 7vh, 76px) auto 0;
-  max-width: 24em;
+  margin: clamp(50px, 7vh, 76px) auto 0;
+  padding: 24px 12px 0;
+  max-width: 26em;
   position: relative;
+  text-wrap: balance;
 }
-.rp-remember::before { content: "“"; color: var(--accent); margin-right: 2px; }
-.rp-remember::after { content: "”"; color: var(--accent); margin-left: 2px; }
+.rp-remember::before {
+  content: "“";
+  color: var(--accent);
+  margin-right: 3px;
+  font-weight: 600;
+}
+.rp-remember::after {
+  content: "”";
+  color: var(--accent);
+  margin-left: 3px;
+  font-weight: 600;
+}
 .rp-check {
   font-family: var(--sans);
-  font-size: 12.5px; color: var(--danger);
-  margin: 24px 0 0;
-  padding-top: 12px;
+  font-size: 12.5px;
+  color: var(--danger);
+  margin: 26px 0 0;
+  padding-top: 13px;
   border-top: 1px dashed var(--line-strong);
   max-width: var(--measure);
 }
 
-/* —— 插图：与手绘同一纸感，细边、无重阴影 —— */
+/* —— 插图：画廊装裱质感，纯白底、发丝边与极轻环境阴影 —— */
 .doc-figure {
-  margin: clamp(30px, 4vh, 46px) auto;
-  max-width: 34rem;
-  background: #fcfbf7;
+  margin: clamp(32px, 4.5vh, 48px) auto;
+  max-width: 36rem;
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: clamp(14px, 2.4vw, 26px);
+  border-radius: 14px;
+  padding: clamp(16px, 2.6vw, 28px);
+  box-shadow: 0 1px 2px rgba(25, 25, 22, 0.03), 0 12px 32px -16px rgba(25, 25, 22, 0.09);
+  transition: box-shadow 0.28s var(--ease-out), border-color 0.24s ease;
+}
+.doc-figure:hover {
+  border-color: var(--line-strong);
+  box-shadow: 0 2px 6px rgba(25, 25, 22, 0.04), 0 16px 38px -16px rgba(25, 25, 22, 0.12);
 }
 .doc-figure-title {
   font-family: var(--sans);
-  font-size: 12px; letter-spacing: .12em;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
   color: var(--ink-faint);
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
-.doc-figure-frame svg, .doc-figure-frame img { display: block; width: 100%; height: auto; }
+.doc-figure-frame svg,
+.doc-figure-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
 .doc-figure figcaption {
   font-family: var(--sans);
-  font-size: 12.5px; color: var(--ink-faint);
-  margin-top: 12px; line-height: 1.7;
+  font-size: 12.5px;
+  color: var(--ink-faint);
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  line-height: 1.72;
 }
-.doc-figure figcaption span { color: var(--accent); margin-right: 8px; letter-spacing: .06em; }
+.doc-figure figcaption span {
+  color: var(--accent);
+  font-weight: 600;
+  margin-right: 8px;
+  letter-spacing: 0.06em;
+}
 
 /* —— 速览模式 —— */
-.rp-brief-list { list-style: none; padding: 0; margin: 0 0 40px; }
-.rp-brief-list li { padding: 18px 0; border-bottom: 1px solid var(--line); }
+.rp-brief-list { list-style: none; padding: 0; margin: 0 0 44px; }
+.rp-brief-list li {
+  padding: 20px 0;
+  border-bottom: 1px solid var(--line);
+}
 .rp-brief-list li:first-child { border-top: 1px solid var(--line); }
-.rp-brief-claim { font-size: 17px; line-height: 1.7; }
-.rp-brief-claim .rp-no { margin-right: 12px; }
-.rp-brief-note { font-size: 14px; color: var(--ink-soft); margin-top: 6px; }
-.rp-brief-figs { margin-top: 44px; }
-.rp-brief-figs .rp-kicker { display: block; margin-bottom: 18px; }
+.rp-brief-claim {
+  font-size: 17.5px;
+  font-weight: 500;
+  line-height: 1.7;
+}
+.rp-brief-claim .rp-no {
+  font-size: 18px;
+  margin-right: 12px;
+  color: var(--accent);
+}
+.rp-brief-note {
+  font-size: 14px;
+  color: var(--ink-soft);
+  margin-top: 7px;
+  line-height: 1.75;
+}
+.rp-brief-figs { margin-top: 48px; }
+.rp-brief-figs .rp-kicker { display: block; margin-bottom: 20px; }
 
 /* —— 页尾来源 —— */
 .rp-sources {
-  margin-top: clamp(56px, 8vh, 90px);
-  padding-top: 26px;
+  margin-top: clamp(60px, 8.5vh, 96px);
+  padding-top: 28px;
   border-top: 1px solid var(--line);
   font-family: var(--sans);
-  font-size: 13px; color: var(--ink-soft); line-height: 1.8;
+  font-size: 13px;
+  color: var(--ink-soft);
+  line-height: 1.82;
 }
-.rp-sources .rp-kicker { display: block; margin-bottom: 12px; color: var(--ink-faint); }
-.rp-sources ul { padding-left: 16px; margin: 0; }
-.rp-sources li { margin: 4px 0; }
+.rp-sources .rp-kicker { display: block; margin-bottom: 14px; color: var(--ink-faint); }
+.rp-sources ul { padding-left: 18px; margin: 0; }
+.rp-sources li { margin: 6px 0; }
 .rp-sources li span { color: var(--ink-faint); margin-left: 8px; }
-.rp-uncertain { margin-top: 20px; }
+.rp-uncertain {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--line-strong);
+}
 .rp-uncertain b {
-  display: block; color: var(--danger);
-  font-size: 11px; letter-spacing: .14em; margin-bottom: 6px;
+  display: block;
+  color: var(--danger);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  margin-bottom: 7px;
 }
 
 @media (max-width: 640px) {
@@ -238,61 +380,138 @@ body[data-mode="text"] .rp { max-width: 66rem; }
   .rp-hero h1 { font-size: clamp(26px, 8vw, 34px); }
   .rp-meta { gap: 6px 16px; }
   .rp-tools { top: 12px; right: 12px; }
+  .rp-sec-head { gap: 12px; }
 }
 
-/* —— 右上角工具 + 就地编辑 —— */
+/* —— 右上角磨砂工具 + 底部黑曜石浮动编辑条 —— */
 .rp-tools {
-  position: fixed; top: 20px; right: 20px; z-index: 30;
-  display: flex; gap: 8px;
-  opacity: .32; transition: opacity .22s ease;
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 30;
+  display: flex;
+  gap: 8px;
+  opacity: 0.54;
+  transition: opacity 0.22s var(--ease-out);
 }
-.rp-tools:hover, .rp-tools:focus-within { opacity: 1; }
+.rp-tools:hover,
+.rp-tools:focus-within { opacity: 1; }
 .rp-tool {
-  font-family: var(--sans); font-size: 12.5px;
-  color: var(--ink-soft); background: color-mix(in srgb, var(--paper) 82%, transparent);
-  border: 1px solid var(--line); border-radius: 999px;
-  padding: 7px 14px; cursor: pointer; backdrop-filter: blur(8px);
-  transition: color .15s, border-color .15s, background .15s;
-  white-space: nowrap; flex: none;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  background: rgba(255, 255, 255, 0.84);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  padding: 7px 15px;
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: 0 2px 8px -2px rgba(25, 25, 22, 0.08);
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.18s ease, transform 0.14s var(--ease-out);
+  white-space: nowrap;
+  flex: none;
 }
-.rp-tool:hover { color: var(--accent); border-color: var(--accent); }
-.rp-tool:disabled { opacity: .5; cursor: default; }
-.rp-tool--primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.rp-tool--primary:hover { color: #fff; filter: brightness(1.05); }
+.rp-tool:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 4px 12px -3px rgba(176, 81, 42, 0.18);
+}
+.rp-tool:active { transform: translateY(0.5px); }
+.rp-tool:disabled { opacity: 0.5; cursor: default; transform: none; }
+.rp-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rp-tool--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.rp-tool--primary:hover {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: #fff;
+}
+
 .rp-editbar {
-  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40;
-  display: flex; align-items: center; gap: 10px;
-  padding: 10px 12px 10px 16px; border-radius: 999px;
-  background: var(--ink); color: var(--paper);
-  box-shadow: 0 10px 30px rgba(0,0,0,.22);
-  max-width: calc(100vw - 32px);
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px 9px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(25, 25, 22, 0.90);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  color: #faf9f5;
+  box-shadow: 0 12px 34px -6px rgba(25, 25, 22, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  max-width: calc(100vw - 24px);
 }
 .rp-editbar__hint {
-  font-family: var(--sans); font-size: 12.5px;
-  color: color-mix(in srgb, var(--paper) 82%, transparent);
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  color: rgba(250, 249, 245, 0.84);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.rp-editbar .rp-tool { background: transparent; border-color: color-mix(in srgb, var(--paper) 40%, transparent); color: var(--paper); backdrop-filter: none; }
-.rp-editbar .rp-tool--primary { background: var(--paper); border-color: var(--paper); color: var(--ink); }
+.rp-editbar .rp-tool {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(250, 249, 245, 0.28);
+  color: #faf9f5;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.rp-editbar .rp-tool:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(250, 249, 245, 0.55);
+  color: #ffffff;
+}
+.rp-editbar .rp-tool--primary {
+  background: #faf9f5;
+  border-color: #faf9f5;
+  color: var(--ink);
+  font-weight: 600;
+}
+.rp-editbar .rp-tool--primary:hover {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: var(--ink);
+}
 
-/* 编辑态：可编辑块高亮、光标提示 */
+/* 编辑态：清晰可编辑区反馈 */
 body.is-editing [data-edit] {
-  outline: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent);
-  outline-offset: 4px;
-  border-radius: 3px;
+  outline: 1px dashed rgba(176, 81, 42, 0.52);
+  outline-offset: 5px;
+  border-radius: 5px;
   cursor: text;
-  transition: background .15s;
+  transition: background-color 0.16s ease, outline-color 0.16s ease;
 }
-body.is-editing [data-edit]:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+body.is-editing [data-edit]:hover { background: rgba(176, 81, 42, 0.055); }
 body.is-editing [data-edit]:focus {
   outline: 2px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 4%, transparent);
+  background: rgba(176, 81, 42, 0.04);
 }
-/* 编辑时给底部编辑条让位，避免遮挡末段正文 */
-body.is-editing .rp { padding-bottom: 120px; }
+body.is-editing .rp { padding-bottom: 126px; }
 @media (max-width: 640px) {
-  .rp-editbar { border-radius: 16px; flex-wrap: wrap; justify-content: center; }
-  .rp-editbar__hint { flex-basis: 100%; text-align: center; margin-bottom: 4px; }
+  .rp-editbar {
+    border-radius: 18px;
+    padding: 10px 14px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .rp-editbar__hint { flex-basis: 100%; text-align: center; margin-bottom: 2px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
 }
 
 @media print {
@@ -300,5 +519,5 @@ body.is-editing .rp { padding-bottom: 120px; }
   body { background: #fff; }
   .rp { max-width: none; padding: 0; }
   .rp-section { break-inside: avoid-page; }
-  .doc-figure { break-inside: avoid-page; }
+  .doc-figure { break-inside: avoid-page; box-shadow: none; }
 }

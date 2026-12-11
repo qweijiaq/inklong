@@ -812,6 +812,41 @@ $('#show-examples').addEventListener('click', () => {
 $('#edit-back').addEventListener('click', () => switchTab('shelf'));
 document.querySelector('.brand')?.addEventListener('click', (e) => { e.preventDefault(); switchTab('make'); });
 
+function paintKeyState(cfg = {}) {
+  const has = Boolean(cfg.hasKey);
+  const box = $('#apikey');
+  const stateEl = $('#key-state');
+  if (stateEl) stateEl.textContent = has ? '已保存 key（不显示）。留空则沿用已保存的。' : '还没有保存 key。';
+  if (box) box.placeholder = has ? '已保存，留空不修改' : cfg.keyHint || 'sk-...';
+}
+
+// 没 key 就别把请求发出去：后端会先落一个必然失败的任务，作品页留下一条脏记录
+function hasUsableModel() {
+  return Boolean(state.config?.hasKey) || state.config?.provider === 'ollama';
+}
+
+async function requireModelOrGuide(action = '生成') {
+  if (hasUsableModel()) return true;
+  const go = await uiConfirm(`${action}前要先连一个 AI 模型。现在去「设置」填密钥吗？也可以先看已经做好的示例。`, {
+    okText: '去设置模型',
+    cancelText: '先看示例',
+    danger: false,
+  });
+  if (go) {
+    switchTab('setup');
+    $('#apikey')?.focus();
+  } else {
+    $('#show-examples')?.click();
+  }
+  return false;
+}
+
+function paintSetupBanner() {
+  const bar = $('#setup-banner');
+  if (!bar) return;
+  bar.hidden = hasUsableModel();
+}
+
 function updateModelHint() {
   if (!ui.provider) return;
   if (state.source === 'builtin') {
@@ -830,6 +865,7 @@ function updateModelHint() {
     return;
   }
   $('#model-hint').textContent = `当前：${p.name} · ${model || '未选择'}`;
+  paintSetupBanner();
 }
 
 function updateGenerateState() {
@@ -905,14 +941,10 @@ async function loadState() {
   $('#baseurl').value = data.config.baseUrl || providerById(data.config.provider).baseUrl;
   if (data.config.provider === 'custom') $('#model-custom').value = data.config.model;
 
-  $('#key-state').textContent = data.config.hasKey
-    ? '已保存 key（不显示）。留空则沿用已保存的。'
-    : '还没有保存 key。';
-  $('#apikey').placeholder = data.config.hasKey ? '已保存，留空不修改' : data.config.keyHint || 'sk-...';
+  paintKeyState(data.config);
   $('#folio-baseurl').value = data.config.folioBaseUrl || '';
   $('#folio-mode').value = data.config.folioMode === 'book' ? 'book' : 'series';
-  if ($('#figure-style')) $('#figure-style').value = data.config.figureStyle || 'standard';
-  if ($('#with-figures')) $('#with-figures').checked = data.config.figureStyle !== 'none';
+  if ($('#with-figures')) $('#with-figures').checked = data.config.withFigures !== false;
   $('#visual-review').value = data.config.visualReview || 'off';
   $('#vision-model').value = data.config.visionModel || '';
   $('#review-state').textContent = data.config.visualReview === 'off' || !data.config.visualReview
@@ -1023,7 +1055,8 @@ async function saveConfig() {
     provider: p.id,
     model,
     baseUrl: $('#baseurl').value.trim() || p.baseUrl,
-    figureStyle: $('#figure-style')?.value || 'standard',
+    figureStyle: state.config?.figureStyle || 'standard',
+    withFigures: $('#with-figures') ? Boolean($('#with-figures').checked) : (state.config?.withFigures !== false),
     visualReview: $('#visual-review')?.value || 'off',
     visionModel: $('#vision-model')?.value.trim() || '',
     imageGen: (() => {
@@ -1050,8 +1083,7 @@ async function saveConfig() {
   });
   state.config = data.config;
   $('#apikey').value = '';
-  $('#key-state').textContent = '已保存 key（不显示）。留空则沿用已保存的。';
-  $('#apikey').placeholder = '已保存，留空不修改';
+  paintKeyState(state.config);
   $('#folio-token').value = '';
   $('#folio-token').placeholder = state.config?.hasFolioToken ? '已保存，留空不修改' : '登录 folio 后从浏览器本地存储复制 token';
   updateModelHint();
@@ -1383,7 +1415,12 @@ $('#make-book').addEventListener('click', async () => {
     const res = await api('/api/book', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ title: $('#title').value || '未命名', chapters, style: $('#figure-style')?.value || 'standard' }),
+      body: JSON.stringify({
+        title: $('#title').value || '未命名',
+        chapters,
+        style: state.config?.figureStyle || 'standard',
+        noFigures: !$('#with-figures')?.checked,
+      }),
     });
     showRunning(
       { id: res.bookId, title: $('#title').value || '未命名', chapters: picks.length, current: 0, stage: '准备' },
@@ -2384,7 +2421,7 @@ function showError(job, title) {
     <p class="hint">${escText(job.error || '未知错误')}</p>
     <p class="hint">已经完成的部分都存下来了（理解、讲稿、画好的图）。点「从断点继续」只会补没做完的，不会重新消耗前面的 token。</p>
     <div class="row">
-      <button class="primary" id="resume-job">从断点继续</button>
+      ${/API key|api 键|还没有填 API key|401|未配置/i.test(job.error || '') ? '<button class="primary" id="goto-setup-for-key">去设置检查密钥</button>' : '<button class="primary" id="resume-job">从断点继续</button>'}
       ${job.error ? `<button class="ghost" id="copy-error">复制错误信息</button>` : ''}
     </div>`;
   $('#copy-error')?.addEventListener('click', async () => {
@@ -2395,7 +2432,12 @@ function showError(job, title) {
       uiAlert(job.error || '');
     }
   });
+  $('#goto-setup-for-key')?.addEventListener('click', () => {
+    switchTab('setup');
+    $('#apikey')?.focus();
+  });
   const btn = $('#resume-job');
+  if (!btn) return;
   btn.addEventListener('click', async () => {
     btn.disabled = true;
     btn.textContent = '继续中…';
@@ -2423,12 +2465,18 @@ $('#generate').addEventListener('click', async () => {
   btn.textContent = '生成中…';
   $('#result').hidden = true;
   showLog(['准备中…']);
+  if (!await requireModelOrGuide('生成')) { btn.disabled = false; btn.textContent = '开始生成'; return; }
   try {
-    await saveConfig().catch(() => {});
     const res = await api('/api/generate', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'text', title, text, style: $('#figure-style')?.value || 'standard' }),
+      body: JSON.stringify({
+        source: 'text',
+        title,
+        text,
+        style: state.config?.figureStyle || 'standard',
+        noFigures: !$('#with-figures')?.checked,
+      }),
     });
     if (res.done) {
       openExternal(res.url);
@@ -2550,8 +2598,12 @@ $('#av-generate').addEventListener('click', async () => {
   btn.disabled = true;
   btn.textContent = '生成中…';
   $('#av-gen-msg').textContent = '准备中…';
+  if (!await requireModelOrGuide('生成报告')) {
+    btn.disabled = false;
+    btn.textContent = '一键生成报告';
+    return;
+  }
   try {
-    await saveConfig().catch(() => {});
     // 一键：转写稿为空时，先自动取材转写。
     let text = $('#av-transcript').value.trim();
     if (text.length < 50) {
@@ -2606,8 +2658,12 @@ $('#start-topic').addEventListener('click', async () => {
   btn.textContent = '生成中…';
   $('#result').hidden = true;
   showLog(['准备生成…']);
+  if (!await requireModelOrGuide('生成')) {
+    btn.disabled = false;
+    btn.textContent = '开始生成';
+    return;
+  }
   try {
-    await saveConfig().catch(() => {});
     const res = await api('/api/topic', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -3579,9 +3635,20 @@ $('.shelf-filters')?.addEventListener('click', (e) => {
   if (chip) setShelfFilter(chip.dataset.filter);
 });
 
-$('#figure-style')?.addEventListener('change', (e) => {
-  state.config = { ...(state.config || {}), figureStyle: e.target.value };
-  saveConfig().catch(() => {});
+$('#setup-goto')?.addEventListener('click', () => {
+  switchTab('setup');
+  $('#apikey')?.focus();
+});
+$('#setup-examples')?.addEventListener('click', () => $('#show-examples')?.click());
+
+$('#with-figures')?.addEventListener('change', (e) => {
+  // 只 PATCH 这一个偏好，不顺手提交设置页里的草稿
+  state.config = { ...(state.config || {}), withFigures: e.target.checked };
+  api('/api/config', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ withFigures: e.target.checked }),
+  }).catch(() => {});
 });
 
 $('#edit-blocks').addEventListener('input', markEditorDirty);

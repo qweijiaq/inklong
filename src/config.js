@@ -19,6 +19,7 @@ const DEFAULTS = {
   apiKey: '',
   depth: '通勤',
   figureStyle: 'standard',
+  withFigures: true, // 创作页「生成配图」开关，跨会话记住
   visualReview: 'off', // off=不审 / auto=配了视觉模型才审 / on=强制用当前或视觉模型审
   visionModel: '',
   imageGen: { baseUrl: '', apiKey: '', model: '', size: '1536x1024', negativePrompt: '' }, // 场景图生图（可选，空则场景仍用 SVG）
@@ -72,6 +73,7 @@ export function publicConfig(cfg) {
     keyHint: provider.keyHint,
     depth: cfg.depth,
     figureStyle: ['standard', 'rich', 'minimal'].includes(cfg.figureStyle) ? cfg.figureStyle : 'standard',
+    withFigures: cfg.withFigures !== false,
     visualReview: ['off', 'auto', 'on'].includes(cfg.visualReview) ? cfg.visualReview : 'off',
     visionModel: cfg.visionModel || '',
     imageGen: (() => {

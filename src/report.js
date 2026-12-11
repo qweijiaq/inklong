@@ -119,7 +119,11 @@ ${editable ? `
   const saveBtn = document.getElementById('rp-save');
   const cancelBtn = document.getElementById('rp-cancel');
   let editing = false;
-  const editableEls = () => document.querySelectorAll('[data-edit]');
+  let snapshot = '';
+  let armed = false;
+  const DEFAULT_HINT = '点标题、主张或正文即可改';
+  const editableEls = () => [...document.querySelectorAll('[data-edit]')];
+  const grab = () => editableEls().map((el) => el.innerHTML).join('\u0001');
   function setEditing(on) {
     editing = on;
     document.body.classList.toggle('is-editing', on);
@@ -127,9 +131,25 @@ ${editable ? `
     editBtn.textContent = on ? '编辑中…' : '编辑';
     editBtn.disabled = on;
     editableEls().forEach((el) => { el.contentEditable = on ? 'true' : 'false'; });
+    if (on) { snapshot = grab(); armed = false; hint.textContent = DEFAULT_HINT; cancelBtn.textContent = '放弃修改'; }
+  }
+  // 放弃修改：没动过就直接退出，动过就二次确认后用快照还原，不整页刷新
+  function exitEditing() {
+    if (grab() === snapshot) { setEditing(false); return; }
+    if (!armed) {
+      armed = true;
+      hint.textContent = '有未保存的修改，再点一次确认丢弃';
+      cancelBtn.textContent = '确认丢弃';
+      setTimeout(() => { armed = false; cancelBtn.textContent = '放弃修改'; hint.textContent = DEFAULT_HINT; }, 4000);
+      return;
+    }
+    const parts = snapshot.split('\u0001');
+    editableEls().forEach((el, i) => { if (parts[i] !== undefined) el.innerHTML = parts[i]; });
+    setEditing(false);
   }
   editBtn.addEventListener('click', () => setEditing(true));
-  cancelBtn.addEventListener('click', () => location.reload());
+  cancelBtn.addEventListener('click', exitEditing);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && editing) exitEditing(); });
   saveBtn.addEventListener('click', async () => {
     const blocks = [];
     document.querySelectorAll('.rp-section').forEach((sec) => {
