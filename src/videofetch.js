@@ -13,12 +13,28 @@ function tool(name, candidates) {
   return candidates.find(Boolean) && name;
 }
 
-// ffmpeg 在 /opt/homebrew/bin，可能不在服务进程 PATH 里；显式给候选。
-const FFMPEG = process.env.FFMPEG_PATH || '/opt/homebrew/bin/ffmpeg';
-const FFMPEG_DIR = path.dirname(FFMPEG);
-const YTDLP = process.env.YTDLP_PATH || `${process.env.HOME}/.local/bin/yt-dlp`;
+import { existsSync } from 'node:fs';
+
+// 服务进程（launchd / Dock 启动）常常拿不到 shell 的 PATH，逐个候选试。
+function resolveTool(envName, name, candidates) {
+  const fromEnv = process.env[envName];
+  if (fromEnv && existsSync(fromEnv)) return fromEnv;
+  const home = process.env.HOME || '';
+  const dirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const spots = [...candidates.map((c) => c.replace('~', home)), ...dirs.map((d) => path.join(d, name))];
+  return spots.find((c) => c && existsSync(c)) || '';
+}
+
+export function toolPaths() {
+  return {
+    ffmpeg: resolveTool('FFMPEG_PATH', 'ffmpeg', ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg']),
+    ytdlp: resolveTool('YTDLP_PATH', 'yt-dlp', [`${process.env.HOME || ''}/.local/bin/yt-dlp`, '/opt/homebrew/bin/yt-dlp', '/usr/local/bin/yt-dlp']),
+  };
+}
+
+const missingTool = (name) => new Error(`本机未安装 ${name}。装好后重启工作台，或展开「高级选项」直接粘贴文字稿。`);
 // yt-dlp 默认要 deno 做 JS runtime，本机没有；用 node（yt-dlp 支持 --js-runtimes node）。
-const YT_BASE = ['--ffmpeg-location', FFMPEG_DIR, '--js-runtimes', 'node'];
+const ytBaseArgs = (ffmpeg) => ['--ffmpeg-location', ffmpeg ? path.dirname(ffmpeg) : '/opt/homebrew/bin', '--js-runtimes', 'node'];
 
 export function detectPlatform(url) {
   const u = String(url || '');
@@ -82,12 +98,15 @@ class CrawlError extends Error {
 export async function extractAudio(inputPath, outDir) {
   await mkdir(outDir, { recursive: true });
   const out = path.join(outDir, `audio-${Date.now()}.mp3`);
+  const ffmpeg = toolPaths().ffmpeg;
+  if (!ffmpeg) throw missingTool('ffmpeg');
   try {
-    await run(FFMPEG, ['-y', '-i', inputPath, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', out], {
+    await run(ffmpeg, ['-y', '-i', inputPath, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', out], {
       timeout: 10 * 60 * 1000,
       maxBuffer: 1024 * 1024 * 16,
     });
   } catch (err) {
+    if (err && err.code === 'ENOENT') throw missingTool('ffmpeg');
     throw new Error(`抽取音轨失败：${(err.stderr || err.message || '').slice(-300)}`);
   }
   return out;
@@ -120,6 +139,10 @@ function vttToText(vtt) {
  */
 export async function fetchFromUrl(rawUrl, workDir, { useCookies = false } = {}) {
   const platform = detectPlatform(rawUrl);
+  const tools = toolPaths();
+  const ytdlp = tools.ytdlp;
+  const ffmpeg = tools.ffmpeg;
+  if (!ytdlp) throw missingTool('yt-dlp');
   // 先把短链展开成真实笔记 URL（否则 yt-dlp 会跟到 login 页判失败）
   const url = await expandShortUrl(rawUrl);
   await mkdir(workDir, { recursive: true });
@@ -129,8 +152,8 @@ export async function fetchFromUrl(rawUrl, workDir, { useCookies = false } = {})
 
   // 1) 字幕优先（顺带打印标题）
   try {
-    const { stdout } = await run(YTDLP, [
-      ...YT_BASE,
+    const { stdout } = await run(ytdlp, [
+      ...ytBaseArgs(ffmpeg),
       ...cookieArgs,
       '--skip-download', '--write-subs', '--write-auto-subs',
       '--sub-langs', 'zh.*,en.*,zh-Hans,zh-CN', '--sub-format', 'vtt',
@@ -164,14 +187,14 @@ export async function fetchFromUrl(rawUrl, workDir, { useCookies = false } = {})
   // 2) 下音频。只抽音轨，不需要视频——直接取 best audio（DASH 分离平台如 B站
   //    视频/音频是分开的，写成“要带音轨的视频流”会匹配不到）。没有独立音频流时才退回整段。
   const downloadArgs = (withCookies) => [
-    ...YT_BASE,
+    ...ytBaseArgs(ffmpeg),
     ...(withCookies ? ['--cookies-from-browser', process.env.YT_COOKIES_BROWSER || 'chrome'] : []),
     '--no-playlist', '-f', 'ba/b',
     '-x', '--audio-format', 'mp3', '--audio-quality', '5',
     '-o', path.join(workDir, 'audio.%(ext)s'), url,
   ];
   const tryDownload = async (withCookies) => {
-    await run(YTDLP, downloadArgs(withCookies), { timeout: 15 * 60 * 1000, maxBuffer: 1024 * 1024 * 32 });
+    await run(ytdlp, downloadArgs(withCookies), { timeout: 15 * 60 * 1000, maxBuffer: 1024 * 1024 * 32 });
   };
   const AUDIO_RE = /^audio\.(mp3|m4a|wav|webm|opus|aac)$/i;
   const hasAudio = async () => (await readdir(workDir)).some((f) => AUDIO_RE.test(f));
@@ -193,7 +216,7 @@ export async function fetchFromUrl(rawUrl, workDir, { useCookies = false } = {})
     }
   }
   if (!(await hasAudio())) {
-    const authHint = '如果一直抓不到，点「链接抓不到？」用本机浏览器登录态重试，或直接上传音视频文件。';
+    const authHint = '已自动试过本机 Chrome 登录态仍拿不到。建议在 App 里保存视频后上传音视频文件，或展开「高级选项」直接粘贴文字稿。';
     if (/login|sign in|cookie|blocked|403|private|members-only|requested format|signature|No video formats|Unsupported URL/i.test(lastErrMsg)) {
       throw new CrawlError(`${name}可能要求登录或反爬拦截，抓不到音频。${authHint}`);
     }

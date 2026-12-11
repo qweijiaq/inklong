@@ -11,6 +11,7 @@ const state = {
   mode: 'trajectory',
   shelfFilter: 'all',
   runTimer: null,
+  av: null,
 };
 
 const ui = {};
@@ -349,15 +350,46 @@ function makeFocusTrap(panel) {
 }
 
 let trajectoryEditId = null;
+let trajDirty = false;
+let trajStops = 0;
 
-function trajectoryEditRow(stop = {}, key = '') {
+function setTrajDirty(on) {
+  trajDirty = Boolean(on);
+  paintTrajMsg();
+}
+
+function paintTrajMsg() {
+  const el = $('#traj-editor-msg');
+  if (!el) return;
+  const n = $('#traj-editor-list')?.querySelectorAll('.traj-edit-row').length ?? trajStops;
+  el.textContent = trajDirty ? `有未保存修改 · 共 ${n} 站` : `共 ${n} 站`;
+}
+
+// 站号跟着顺序走，用户才不会数错行
+function renumberStops() {
+  const rows = [...($('#traj-editor-list')?.querySelectorAll('.traj-edit-row') || [])];
+  rows.forEach((row, i) => {
+    const badge = row.querySelector('.stop-no');
+    if (badge) badge.textContent = pad2(i + 1);
+    row.querySelectorAll('[aria-label]').forEach((el) => {
+      el.setAttribute('aria-label', el.getAttribute('aria-label').replace(/第 \d+ 站/, `第 ${i + 1} 站`));
+    });
+  });
+  paintTrajMsg();
+}
+
+const cell = (label, inner) => `<label class="traj-cell"><span class="traj-cell__k">${label}</span>${inner}</label>`;
+const pad2 = (n) => String(n).padStart(2, '0');
+
+function trajectoryEditRow(stop = {}, key = '', index = 0) {
   const value = (name) => escText(stop[name] || '');
   return `<div class="traj-edit-row" data-key="${key}">
-    <input class="ui-input" data-f="date" value="${value('date')}" placeholder="年份" aria-label="年份" />
-    <input class="ui-input" data-f="place" value="${value('place')}" placeholder="地点" aria-label="地点" />
-    <input class="ui-input" data-f="title" value="${value('title')}" placeholder="标题" aria-label="标题" />
-    <textarea class="ui-input" data-f="detail" placeholder="一到两句具体细节" aria-label="细节">${value('detail')}</textarea>
-    <input class="ui-input" data-f="number" value="${value('number')}" placeholder="数字" aria-label="数字" />
+    <span class="stop-no" aria-hidden="true">${pad2(index + 1)}</span>
+    ${cell('年份', `<input class="ui-input" data-f="date" value="${value('date')}" placeholder="如 1079" aria-label="第 ${index + 1} 站年份" />`)}
+    ${cell('地点', `<input class="ui-input" data-f="place" value="${value('place')}" placeholder="地点" aria-label="第 ${index + 1} 站地点" />`)}
+    ${cell('标题', `<input class="ui-input" data-f="title" value="${value('title')}" placeholder="标题" aria-label="第 ${index + 1} 站标题" />`)}
+    ${cell('细节', `<textarea class="ui-input" data-f="detail" placeholder="一到两句具体细节" aria-label="第 ${index + 1} 站细节">${value('detail')}</textarea>`)}
+    ${cell('亮点数字', `<input class="ui-input" data-f="number" value="${value('number')}" placeholder="数字" aria-label="第 ${index + 1} 站亮点数字" />`)}
     <div class="row-actions">
       <button type="button" data-move="-1" aria-label="上移">↑</button>
       <button type="button" data-move="1" aria-label="下移">↓</button>
@@ -369,12 +401,12 @@ function trajectoryEditRow(stop = {}, key = '') {
 function trajectoryChapterRow(chapter = {}) {
   const v = (name) => escText(chapter[name] || '');
   return `<div class="traj-edit-chapter">
-    <input class="ui-input" data-c="label" value="${v('label')}" placeholder="章节名" aria-label="章节名" />
-    <input class="ui-input" data-c="range" value="${v('range')}" placeholder="时间范围" aria-label="时间范围" />
-    <input class="ui-input" data-c="before" type="number" min="1" value="${v('before') || 1}" aria-label="放在第几站前" />
-    <textarea class="ui-input" data-c="note" placeholder="一句本章内容" aria-label="本章内容">${v('note')}</textarea>
-    <textarea class="ui-input" data-c="quote" placeholder="题记（可空）" aria-label="题记">${v('quote')}</textarea>
-    <input class="ui-input" data-c="quoteBy" value="${v('quoteBy')}" placeholder="出处" aria-label="出处" />
+    ${cell('章节名', `<input class="ui-input" data-c="label" value="${v('label')}" placeholder="章节名" aria-label="章节名" />`)}
+    ${cell('时间范围', `<input class="ui-input" data-c="range" value="${v('range')}" placeholder="时间范围" aria-label="时间范围" />`)}
+    ${cell('位于第几站前', `<input class="ui-input" data-c="before" type="number" min="1" value="${v('before') || 1}" aria-label="放在第几站前" />`)}
+    ${cell('本章概述', `<textarea class="ui-input" data-c="note" placeholder="一句本章内容" aria-label="本章内容">${v('note')}</textarea>`)}
+    ${cell('题记', `<textarea class="ui-input" data-c="quote" placeholder="题记（可空）" aria-label="题记">${v('quote')}</textarea>`)}
+    ${cell('出处', `<input class="ui-input" data-c="quoteBy" value="${v('quoteBy')}" placeholder="出处" aria-label="出处" />`)}
     <div class="row-actions"><button type="button" data-chapter-del aria-label="删除章节">×</button></div>
   </div>`;
 }
@@ -382,12 +414,25 @@ function trajectoryChapterRow(chapter = {}) {
 function trajectoryFigureRow(figure = {}, key = '') {
   const v = (name) => escText(figure[name] || '');
   return `<div class="traj-edit-figure" data-key="${key}">
-    <span class="fig-kind">${escText(figure.type || 'figure')}</span>
-    <input class="ui-input" data-g="title" value="${v('title')}" placeholder="图解标题" aria-label="图解标题" />
-    <textarea class="ui-input" data-g="note" placeholder="图下说明" aria-label="图下说明">${v('note')}</textarea>
-    <input class="ui-input" data-g="after" type="number" min="1" value="${v('after') || 1}" aria-label="放在第几站后" />
+    ${cell('类型', `<span class="fig-kind">${escText(figure.type || 'figure')}</span>`)}
+    ${cell('图解标题', `<input class="ui-input" data-g="title" value="${v('title')}" placeholder="图解标题" aria-label="图解标题" />`)}
+    ${cell('图下说明', `<textarea class="ui-input" data-g="note" placeholder="图下说明" aria-label="图下说明">${v('note')}</textarea>`)}
+    ${cell('位于第几站后', `<input class="ui-input" data-g="after" type="number" min="1" value="${v('after') || 1}" aria-label="放在第几站后" />`)}
     <div class="row-actions"><button type="button" data-figure-del aria-label="删除图解">×</button></div>
   </div>`;
+}
+
+const TRAJ_HEADS = {
+  stops: ['站', '年份', '地点', '标题', '细节', '亮点数字', ''],
+  chapters: ['章节名', '时间范围', '位于第几站前', '本章概述', '题记', '出处', ''],
+  figures: ['类型', '图解标题', '图下说明', '位于第几站后', ''],
+};
+
+function trajHead(tab) {
+  const cells = TRAJ_HEADS[tab] || [];
+  return `<div class="traj-edit-head traj-edit-head--${tab}" aria-hidden="true">${cells
+    .map((c) => `<span>${escText(c)}</span>`)
+    .join('')}</div>`;
 }
 
 function switchTrajectoryTab(tab) {
@@ -406,9 +451,12 @@ async function openTrajectoryEditor(id) {
     trajectoryEditId = id;
     $('#traj-editor-title').textContent = data.trajectory.title || '编辑轨迹';
     $('#traj-editor-msg').textContent = '';
-    $('#traj-editor-list').innerHTML = (data.trajectory.stops || []).map((s, i) => trajectoryEditRow(s, i)).join('');
-    $('#traj-editor-chapters').innerHTML = (data.trajectory.chapters || []).map((c) => trajectoryChapterRow(c)).join('');
-    $('#traj-editor-figures').innerHTML = (data.trajectory.figures || []).map((f, i) => trajectoryFigureRow(f, i)).join('');
+    $('#traj-editor-list').innerHTML = trajHead('stops') + (data.trajectory.stops || []).map((s, i) => trajectoryEditRow(s, i, i)).join('');
+    $('#traj-editor-chapters').innerHTML = trajHead('chapters') + (data.trajectory.chapters || []).map((c) => trajectoryChapterRow(c)).join('');
+    $('#traj-editor-figures').innerHTML = trajHead('figures') + (data.trajectory.figures || []).map((f, i) => trajectoryFigureRow(f, i)).join('');
+    trajStops = (data.trajectory.stops || []).length;
+    setTrajDirty(false);
+    paintTrajMsg();
     switchTrajectoryTab('stops');
     $('#traj-editor').hidden = false;
     document.body.classList.add('modal-open');
@@ -418,17 +466,28 @@ async function openTrajectoryEditor(id) {
   }
 }
 
-function closeTrajectoryEditor() {
+async function closeTrajectoryEditor() {
+  // 改了 10 分钟，手滑点到遮罩就全没了——脏态必须先确认
+  if (trajDirty) {
+    const ok = await uiConfirm('轨迹有未保存的修改，关闭会丢掉这些改动。确认关闭？', { danger: true, okText: '丢弃并关闭' });
+    if (!ok) return;
+  }
   $('#traj-editor').hidden = true;
   document.body.classList.remove('modal-open');
   trajectoryEditId = null;
+  trajDirty = false;
 }
 
 function bindTrajectoryEditor() {
   const root = $('#traj-editor');
   if (!root || root.dataset.bound) return;
   root.dataset.bound = '1';
-  root.querySelectorAll('[data-traj-close]').forEach((b) => b.addEventListener('click', closeTrajectoryEditor));
+  root.querySelectorAll('[data-traj-close]').forEach((b) => b.addEventListener('click', () => closeTrajectoryEditor()));
+  // 任何输入、增删、移动都算脏
+  root.addEventListener('input', () => setTrajDirty(true));
+  root.addEventListener('click', (e) => {
+    if (e.target.closest('#traj-editor-add, [data-del], [data-chapter-del], [data-figure-del], [data-move]')) setTrajDirty(true);
+  });
   root.querySelectorAll('[data-traj-tab]').forEach((b) => b.addEventListener('click', () => switchTrajectoryTab(b.dataset.trajTab)));
   $('#traj-editor-add').addEventListener('click', () => {
     const tab = document.querySelector('[data-traj-tab].active')?.dataset.trajTab || 'stops';
@@ -441,8 +500,10 @@ function bindTrajectoryEditor() {
       uiToast('图解暂不支持新增，可在生成时指定；这里可以改标题和位置', 'error');
       return;
     }
-    $('#traj-editor-list').insertAdjacentHTML('beforeend', trajectoryEditRow({}, ''));
-    $('#traj-editor-list').lastElementChild?.querySelector('input')?.focus();
+    const list = $('#traj-editor-list');
+    list.insertAdjacentHTML('beforeend', trajectoryEditRow({}, '', list.querySelectorAll('.traj-edit-row').length));
+    list.lastElementChild?.querySelector('input')?.focus();
+    renumberStops();
   });
   $('#traj-editor-list').addEventListener('click', (e) => {
     const row = e.target.closest('.traj-edit-row');
@@ -450,13 +511,20 @@ function bindTrajectoryEditor() {
     const move = e.target.closest('[data-move]');
     if (move) {
       const dir = Number(move.dataset.move);
-      if (dir < 0 && row.previousElementSibling) row.parentElement.insertBefore(row, row.previousElementSibling);
-      if (dir > 0 && row.nextElementSibling) row.parentElement.insertBefore(row.nextElementSibling, row);
+      const rows = [...$('#traj-editor-list').querySelectorAll('.traj-edit-row')];
+      const at = rows.indexOf(row);
+      const swap = rows[at + dir];
+      if (swap) {
+        if (dir < 0) row.parentElement.insertBefore(row, swap);
+        else row.parentElement.insertBefore(swap, row);
+        renumberStops();
+      }
       return;
     }
     if (e.target.closest('[data-del]')) {
-      if ($('#traj-editor-list').children.length <= 5) return uiToast('至少保留 5 站', 'error');
+      if ($('#traj-editor-list').querySelectorAll('.traj-edit-row').length <= 5) return uiToast('至少保留 5 站', 'error');
       row.remove();
+      renumberStops();
     }
   });
   $('#traj-editor-chapters').addEventListener('click', (e) => {
@@ -465,7 +533,7 @@ function bindTrajectoryEditor() {
   $('#traj-editor-figures').addEventListener('click', (e) => {
     if (e.target.closest('[data-figure-del]')) e.target.closest('.traj-edit-figure')?.remove();
   });
-  $('#traj-editor-save').addEventListener('click', async () => {
+  const submitTrajEdit = async (openAfter) => {
     if (!trajectoryEditId) return;
     const rows = [...$('#traj-editor-list').querySelectorAll('.traj-edit-row')];
     if (rows.length < 5) return uiAlert('至少保留 5 站');
@@ -480,7 +548,9 @@ function bindTrajectoryEditor() {
     const btn = $('#traj-editor-save');
     btn.disabled = true;
     btn.textContent = '保存中…';
+    $('#traj-editor-save-open').disabled = true;
     try {
+      trajDirty = false;
       const res = await api(`/api/job/${trajectoryEditId}/trajectory`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -502,15 +572,25 @@ function bindTrajectoryEditor() {
           })),
         }),
       });
+      const id = trajectoryEditId;
       closeTrajectoryEditor();
       uiToast(`已保存 · ${res.sections} 站`);
       renderShelf();
+      if (openAfter) window.open(`/out/trajectory-${id}.html`, '_blank', 'noopener');
     } catch (err) {
+      trajDirty = true;
       uiAlert(err.message);
     } finally {
       btn.disabled = false;
+      $('#traj-editor-save-open').disabled = false;
       btn.textContent = '保存并重渲染';
+      $('#traj-editor-save-open').textContent = '保存并打开';
     }
+  };
+  $('#traj-editor-save').addEventListener('click', () => submitTrajEdit(false));
+  $('#traj-editor-save-open').addEventListener('click', (e) => {
+    e.target.textContent = '保存中…';
+    submitTrajEdit(true);
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !root.hidden) closeTrajectoryEditor();
@@ -550,6 +630,8 @@ async function generateTrajFigures(btn) {
 document.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-traj-figures]');
   if (btn) generateTrajFigures(btn);
+  const jump = e.target.closest('[data-goto-stop]');
+  if (jump) jumpToTrajStop(Number(jump.dataset.gotoStop));
 });
 
 let verifyJobId = null;
@@ -564,14 +646,21 @@ function setVerifyBusy(busy) {
 
 function verifyReportHtml(report) {
   if (!report) return '';
-  const items = (report.issues || []).map((x) => `<div class="verify-issue">
+  const items = (report.issues || []).map((x) => {
+    const stop = Number(x.stop);
+    const jump = Number.isInteger(stop) && stop >= 1
+      ? `<button type="button" class="mini" data-goto-stop="${stop}">去改第 ${stop} 站</button>`
+      : '';
+    return `<div class="verify-issue">
     <div class="verify-issue__head">
       <b>第 ${escText(x.stop || '?')} 站</b>
       <span class="verify-verdict" data-v="${escText(x.verdict)}">${x.verdict === 'contradicted' ? '与资料矛盾' : '资料未支持'}</span>
+      ${jump}
     </div>
     <p>${escText(x.claim)}</p>
     <small>${escText(x.note)}</small>
-  </div>`).join('');
+  </div>`;
+  }).join('');
   return `<h4>${escText(report.summary || '核查完成')}</h4>
     ${items || '<p class="hint">没有发现明确矛盾或无法支持的断言；仍建议回查原始资料。</p>'}`;
 }
@@ -598,11 +687,30 @@ async function openVerifyPanel(id) {
   }
 }
 
-function closeVerifyPanel() {
-  if (verifyBusy && verifyAbort) verifyAbort.abort();
+async function closeVerifyPanel() {
+  if (verifyBusy) {
+    const ok = await uiConfirm('事实核查正在进行中，现在关闭会中止这次核查。确认中止？', { danger: true, okText: '中止并关闭' });
+    if (!ok) return;
+    if (verifyAbort) verifyAbort.abort();
+  }
   $('#verify-panel').hidden = true;
   document.body.classList.remove('modal-open');
   verifyJobId = null;
+}
+
+// 从核查结论跳到轨迹编辑器里的对应站点
+async function jumpToTrajStop(stop) {
+  const id = verifyJobId;
+  if (!id) return;
+  closeVerifyPanel();
+  await openTrajectoryEditor(id);
+  const rows = $('#traj-editor-list')?.querySelectorAll('.traj-edit-row') || [];
+  const row = rows[stop - 1];
+  if (!row) return uiToast(`没找到第 ${stop} 站`, 'error');
+  row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  row.classList.add('is-flash');
+  setTimeout(() => row.classList.remove('is-flash'), 2200);
+  row.querySelector('[data-f="title"]')?.focus({ preventScroll: true });
 }
 
 async function runVerify() {
@@ -741,26 +849,22 @@ const MODE_COPY = {
   trajectory: {
     kicker: '一条线',
     title: '先给这条线一个主题',
-    action: '先做知识简报',
     note: '给出主题，其余交给 AI：自动调研、规划、写稿、配图、成页。中途可随时取消。',
   },
   longform: {
     kicker: '一篇长文',
     title: '先给这篇长文一个主题',
-    action: '先做长文简报',
     note: '给出主题，其余交给 AI：自动调研、提纲、写稿、配图、成页。中途可随时取消。',
   },
   text: {
     kicker: '从文本开始',
     title: '把现成的文字放进来',
-    action: '',
     note: '同一段文本重复生成会用缓存，不再消耗 token；中途失败可以从断点继续。',
   },
   av: {
     kicker: '音视频',
     title: '把一段音视频变成精读报告',
-    action: '',
-    note: '先自动转写成文字稿（链接会自动抓字幕或音频），再生成精读报告。需要七牛与百炼转写配置。',
+    note: '先自动转写成文字稿（链接会自动抓字幕或音频），再生成精读报告。约 2-5 分钟。',
   },
 };
 
@@ -790,23 +894,43 @@ function setMode(mode, { scroll = false } = {}) {
   }
   // 音视频模式的「插画风格」仍然可用
   $('.composer-settings').hidden = false;
+  $('#show-examples').textContent = '打开示例';
   updateGenerateState();
   if (scroll) $('#composer').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 $$('.mode-card').forEach((card) => card.addEventListener('click', () => setMode(card.dataset.mode, { scroll: true })));
 
-$('#show-examples').addEventListener('click', () => {
+// 「打开示例」是一个独立视图：进入时清掉所有创作表单与设置，按钮变「返回创作」
+function enterExamples() {
+  if (state.mode !== 'example') state.prevMode = state.mode || 'trajectory';
   state.mode = 'example';
   state.source = 'builtin';
   $('#src-builtin').hidden = false;
   $('#src-topic').hidden = true;
   $('#src-text').hidden = true;
+  $('#src-av').hidden = true;
   $('#start-topic').hidden = true;
   $('#generate').hidden = true;
+  $('.composer-settings').hidden = true;
+  $$('.mode-card').forEach((card) => {
+    card.classList.remove('active');
+    card.setAttribute('aria-pressed', 'false');
+  });
   $('#composer-kicker').textContent = '示例';
   $('#composer-title').textContent = '先看一篇做好的长文';
+  $('#composer-note').textContent = '示例长文已内置做好，无需配置模型即可直接打开；想用自己的材料，点上方任一模式或「返回创作」。';
+  $('#show-examples').textContent = '返回创作';
   updateGenerateState();
+}
+
+function exitExamples() {
+  setMode(state.prevMode || 'trajectory');
+}
+
+$('#show-examples').addEventListener('click', () => {
+  if (state.mode === 'example') exitExamples();
+  else enterExamples();
 });
 
 $('#edit-back').addEventListener('click', () => switchTab('shelf'));
@@ -850,7 +974,7 @@ function paintSetupBanner() {
 function updateModelHint() {
   if (!ui.provider) return;
   if (state.source === 'builtin') {
-    $('#model-hint').textContent = '示例长文已经做好了，直接打开即可。要生成新长文，选「粘贴 / 上传文本」。';
+    $('#model-hint').textContent = '示例长文已经做好了，直接打开即可。要生成自己的内容，点上方任一模式。';
     return;
   }
   const p = providerById(ui.provider._value());
@@ -873,7 +997,7 @@ function updateGenerateState() {
   const builtin = state.source === 'builtin';
   const topic = state.source === 'topic';
   btn.disabled = builtin || topic;
-  btn.textContent = builtin ? '示例长文无需生成' : topic ? '用上面的「先做知识简报」' : '开始生成';
+  btn.textContent = builtin ? '示例长文无需生成' : '开始生成';
   updateModelHint();
 }
 
@@ -909,6 +1033,8 @@ async function loadState() {
   state.config = data.config;
   state.books = data.books;
   state.jobs = data.jobs;
+  state.av = data.av || null;
+  paintAvCaps();
 
   ui.provider = makeSelect($('#provider'), {
     items: state.providers.map((p) => ({ value: p.id, label: p.name })),
@@ -986,10 +1112,12 @@ function showRunningBanner(jobs, library) {
   const book = library.find((b) => b.status === 'running');
   if (!job && !book) {
     el.hidden = true;
+    $$('.tabs .tab').forEach((t) => t.classList.remove('is-busy'));
     return;
   }
   el.hidden = false;
   const title = job?.title || book?.title || '未命名';
+  $$('.tabs .tab').forEach((t) => t.classList.toggle('is-busy', t.dataset.tab === 'make'));
   el.innerHTML = `正在生成《${escText(title)}》<button id="view-running">查看进度</button>`;
   $('#view-running').addEventListener('click', () => {
     switchTab('make');
@@ -1070,12 +1198,8 @@ async function saveConfig() {
       if (key) patch.apiKey = key;
       return patch;
     })(),
-    folioBaseUrl: $('#folio-baseurl').value.trim(),
-    folioMode: $('#folio-mode').value,
   };
   if (apiKey) body.apiKey = apiKey;
-  const folioToken = $('#folio-token').value.trim();
-  if (folioToken) body.folioToken = folioToken;
   const data = await api('/api/config', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -1085,17 +1209,51 @@ async function saveConfig() {
   $('#apikey').value = '';
   paintKeyState(state.config);
   $('#folio-token').value = '';
-  $('#folio-token').placeholder = state.config?.hasFolioToken ? '已保存，留空不修改' : '登录 folio 后从浏览器本地存储复制 token';
   updateModelHint();
   paintConfigPills(state.config);
   $('#setup-msg').textContent = '已保存。key 与 token 只存在本机的 .data/config.json。';
 }
 
 $('#save-config').addEventListener('click', async () => {
+  const btn = $('#save-config');
+  btn.disabled = true;
+  const label = btn.textContent;
+  btn.textContent = '保存中…';
   try {
     await saveConfig();
   } catch (err) {
     $('#setup-msg').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+});
+
+// Folio 之前没有自己的保存按钮，填完地址和 token 不知道点哪里
+$('#folio-save')?.addEventListener('click', async () => {
+  const btn = $('#folio-save');
+  btn.disabled = true;
+  try {
+    const body = {
+      folioBaseUrl: $('#folio-baseurl').value.trim(),
+      folioMode: $('#folio-mode').value,
+    };
+    const token = $('#folio-token').value.trim();
+    if (token) body.folioToken = token;
+    const data = await api('/api/config', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    state.config = data.config;
+    $('#folio-token').value = '';
+    $('#folio-token').placeholder = state.config?.hasFolioToken ? '已保存，留空不修改' : '登录 folio 后从浏览器本地存储复制 token';
+    $('#folio-state').textContent = state.config?.hasFolioToken ? '已保存。token 只存在你这台电脑里。' : '已保存地址，还没填 token。';
+    paintConfigPills(state.config);
+  } catch (err) {
+    $('#folio-state').textContent = err.message;
+  } finally {
+    btn.disabled = false;
   }
 });
 
@@ -1195,6 +1353,8 @@ $('#cache-clear').addEventListener('click', async () => {
 $('#test-config').addEventListener('click', async () => {
   const msg = $('#setup-msg');
   msg.textContent = '测试中…';
+  const tbtn = $('#test-config');
+  tbtn.disabled = true;
   try {
     const p = providerById(ui.provider._value());
     const model = p.id === 'custom' ? $('#model-custom').value.trim() : ui.model._value();
@@ -1213,6 +1373,8 @@ $('#test-config').addEventListener('click', async () => {
     msg.textContent = `连接成功，模型回了一句：${res.sample || 'ok'}`;
   } catch (err) {
     msg.textContent = err.message;
+  } finally {
+    tbtn.disabled = false;
   }
 });
 
@@ -1264,10 +1426,14 @@ if (imageGenPull) {
     const p = providerById(ui.provider._value());
     msg.textContent = '拉取中…';
     try {
-      const qs = new URLSearchParams({ provider: p.id, kind: 'image' });
-      if (baseUrl) qs.set('baseUrl', baseUrl);
-      if (key) qs.set('apiKey', key);
-      const data = await api(`/api/models?${qs.toString()}`);
+      const payload = { provider: p.id, kind: 'image' };
+      if (baseUrl) payload.baseUrl = baseUrl;
+      if (key) payload.apiKey = key;
+      const data = await api('/api/models', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
       if (!data.models?.length) {
         msg.textContent = data.note || '没拉到图像模型（这家服务商可能不提供 /models 或没有图像模型），请手填模型名，如 qwen-image-3.0';
         return;
@@ -1282,10 +1448,13 @@ if (imageGenPull) {
 
 // 拉取到的模型用一个临时列表让用户自己选，选完写回目标输入框。
 function showModelPicker(models, targetInput) {
-  let picker = document.querySelector('#model-picker-host');
+  // 每个目标输入框一个宿主，否则「拉取图像模型」会挂到视觉模型下面
+  const hostId = `picker-host-${targetInput.id}`;
+  document.querySelectorAll('[id^="picker-host-"]').forEach((el) => { if (el.id !== hostId) el.remove(); });
+  let picker = document.querySelector('#' + hostId);
   if (!picker) {
     picker = document.createElement('div');
-    picker.id = 'model-picker-host';
+    picker.id = hostId;
     picker.style.marginTop = '8px';
     targetInput.insertAdjacentElement('afterend', picker);
   }
@@ -1307,7 +1476,11 @@ if (visionPull) {
     const p = providerById(ui.provider._value());
     msg.textContent = '拉取中…';
     try {
-      const data = await api(`/api/models?provider=${encodeURIComponent(p.id)}&kind=all`);
+      const data = await api('/api/models', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ provider: p.id, kind: 'all', baseUrl: $('#baseurl').value.trim(), apiKey: $('#apikey').value.trim() }),
+      });
       const vlm = (data.models || []).filter((m) => /vl|vision|omni|4o|4\.1|gemini|claude|gpt-5|qwen3-vl|qwen-vl|glm-4v|internvl|llava/i.test(m));
       if (!vlm.length) {
         msg.textContent = '没识别到视觉模型（有些服务商不标注），可直接手填模型名';
@@ -1351,7 +1524,11 @@ $('#refresh-models').addEventListener('click', async () => {  const p = provider
   const msg = $('#setup-msg');
   msg.textContent = '拉取中…';
   try {
-    const data = await api(`/api/models?provider=${encodeURIComponent(p.id)}&kind=text`);
+    const data = await api('/api/models', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: p.id, kind: 'text', baseUrl: $('#baseurl').value.trim(), apiKey: $('#apikey').value.trim() }),
+    });
     if (data.models?.length && p.id !== 'custom') {
       const currentModel = ui.model._value();
       const next = data.models.includes(currentModel) ? currentModel : data.models[0];
@@ -1388,6 +1565,17 @@ $('#restore-file').addEventListener('change', async (e) => {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
+    const redacted = data.config && !data.config.apiKey;
+    const summary = [
+      `${Array.isArray(data.jobs) ? data.jobs.length : 0} 个任务`,
+      `${Array.isArray(data.books) ? data.books.length : 0} 个合集`,
+      redacted ? '脱敏备份（不含密钥）' : '完整备份（含密钥，会覆盖本机配置）',
+    ].join(' · ');
+    const ok = await uiConfirm(`将用「${escText(file.name)}」覆盖本机内容：${summary}。当前已配置模型与已生成的作品都会被替换。确认恢复？`, { danger: true, okText: '确认恢复' });
+    if (!ok) {
+      e.target.value = '';
+      return;
+    }
     const res = await api('/api/restore', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -2087,7 +2275,7 @@ function showRunning(target, kind, title) {
   revealResult();
 
   // 计时器：展示真实等待时长，避免「是不是卡住了」的焦虑
-  const startedAt = Date.now();
+  const startedAt = target.startedAt || target.created || Date.now();
   clearInterval(state.runTimer);
   const tick = () => {
     const el = $('#run-timer');
@@ -2537,15 +2725,17 @@ if (avDrop) {
 $('#av-file').addEventListener('change', (e) => {
   pickAvFile(e.target.files?.[0] || null);
 });
-async function runAVTranscribe(btn, msg, { silent = false } = {}) {
+async function runAVTranscribe(btn, msg, { silent = false, manageButton = true } = {}) {
   const url = $('#av-url').value.trim();
   if (!avState.file && !url) {
     if (!silent) uiToast('先上传音视频，或粘贴视频链接。', 'error');
     throw new Error('先上传音视频，或粘贴视频链接。');
   }
   const label = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = '取材中…';
+  if (manageButton) {
+    btn.disabled = true;
+    btn.textContent = '取材中…';
+  }
   msg.textContent = '开始取材…';
   try {
     let res;
@@ -2572,6 +2762,12 @@ async function runAVTranscribe(btn, msg, { silent = false } = {}) {
     return res;
   } catch (err) {
     msg.textContent = `失败：${err.message}`;
+    // 缺工具 / 缺七牛 / 缺 key 这类问题，直接把「贴文字稿」的路铺到眼前
+    if (/未安装|七牛|语音转写还缺|API Key/i.test(err.message)) {
+      const adv = $('#av-advanced');
+      if (adv) adv.open = true;
+      $('#av-transcript')?.focus();
+    }
     if (url && !avState.file) {
       const box = $('#av-cookie-fallback');
       if (box) {
@@ -2585,10 +2781,41 @@ async function runAVTranscribe(btn, msg, { silent = false } = {}) {
     if (!silent) uiToast(err.message, 'error');
     throw err;
   } finally {
-    btn.disabled = false;
-    btn.textContent = label;
+    if (manageButton) {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
   }
 }
+
+// 能力就绪提示：让用户在点之前就知道走哪条路
+function paintAvCaps() {
+  const el = $('#av-caps');
+  if (!el) return;
+  const caps = state.av;
+  if (!caps) { el.hidden = true; return; }
+  el.hidden = false;
+  if (caps.asrReady) {
+    el.textContent = '本机 ffmpeg / yt-dlp、上传与语音转写都已就绪：字幕和音频两条路都能走。';
+    el.classList.remove('is-warn');
+    return;
+  }
+  el.classList.add('is-warn');
+  const miss = [];
+  if (!caps.ytdlp) miss.push('本机 yt-dlp');
+  if (!caps.ffmpeg) miss.push('本机 ffmpeg');
+  if (!caps.qiniu) miss.push('七牛上传配置');
+  if (!caps.asr) miss.push('转写用的 API Key');
+  el.textContent = caps.subtitleReady
+    ? `带字幕的链接可以直接生成；语音转写还缺 ${miss.join('、')}。没有字幕时请把文字稿贴进「高级选项」。`
+    : `缺少 ${miss.join('、')}，暂时无法取材。可以先在「高级选项」里粘贴已有文字稿。`;
+}
+
+$('#av-paste')?.addEventListener('click', () => {
+  const adv = $('#av-advanced');
+  if (adv) adv.open = true;
+  $('#av-transcript')?.focus();
+});
 
 $('#av-transcribe').addEventListener('click', async () => {
   try { await runAVTranscribe($('#av-transcribe'), $('#av-msg')); } catch { /* 已提示 */ }
@@ -2607,8 +2834,8 @@ $('#av-generate').addEventListener('click', async () => {
     // 一键：转写稿为空时，先自动取材转写。
     let text = $('#av-transcript').value.trim();
     if (text.length < 50) {
-      $('#av-gen-msg').textContent = '先取材转写…';
-      const tr = await runAVTranscribe($('#av-generate'), $('#av-gen-msg'), { silent: true });
+      $('#av-gen-msg').textContent = '先取材转写…（可能需要 1-3 分钟）';
+      const tr = await runAVTranscribe($('#av-generate'), $('#av-gen-msg'), { silent: true, manageButton: false });
       text = (tr.transcript || '').trim();
     }
     if (text.length < 50) throw new Error('转写稿太短，换个来源或直接上传文件试试。');
@@ -2630,9 +2857,10 @@ $('#av-generate').addEventListener('click', async () => {
       }),
     });
     if (res.truncated) showLog(['转写稿超过 6 万字，只使用前 6 万字。']);
+    $('#av-gen-msg').textContent = '已提交，正在生成报告…';
     showRunning({ id: res.jobId, title, stage: '准备' }, 'job', title);
     await pollJob(res.jobId, title);
-    $('#av-gen-msg').textContent = '已提交，进度见下方。';
+    $('#av-gen-msg').textContent = '报告已生成，见下方结果。';
   } catch (err) {
     $('#av-gen-msg').textContent = `失败：${err.message}`;
     uiToast(err.message, 'error');
@@ -2692,10 +2920,15 @@ $('#start-topic').addEventListener('click', async () => {
   }
 });
 
+// 轨迹有专门的编辑器，混进正文编辑器只会得到一片空白
+function isDocJob(j) {
+  return j.status === 'done' && j.urls && j.output !== 'trajectory';
+}
+
 async function latestJob() {
   const data = await api('/api/state').catch(() => null);
   if (!data) return null;
-  return (data.jobs || []).find((j) => j.status === 'done' && j.urls) || null;
+  return (data.jobs || []).find(isDocJob) || null;
 }
 
 const FIGURE_TYPES = [
@@ -2773,16 +3006,39 @@ async function fillEditTargets(currentId) {
     }
     opts.push('</optgroup>');
   }
-  const single = (st.jobs || []).filter((j) => j.status === 'done' && !j.bookId);
+  const single = (st.jobs || []).filter((j) => !j.bookId && isDocJob(j));
   if (single.length > 0) {
     opts.push('<optgroup label="单篇任务">');
     for (const j of single) {
-      opts.push(`<option value="${j.id}"${j.id === currentId ? ' selected' : ''}>${escText(j.title || '未命名')}</option>`);
+      const mark = j.output === 'report' ? '[报告] ' : '[长文] ';
+      opts.push(`<option value="${j.id}"${j.id === currentId ? ' selected' : ''}>${escText(mark + (j.title || '未命名'))}</option>`);
     }
     opts.push('</optgroup>');
   }
-  $('#edit-target').innerHTML = opts.join('');
+  $('#edit-target').innerHTML = opts.length
+    ? opts.join('')
+    : '<option value="">还没有可编辑的长文或报告（轨迹请在作品页「编辑站点」里改）</option>';
 }
+
+function paintEditCrumb(job) {
+  const tag = $('#edit-kind');
+  const name = $('#edit-name');
+  if (!tag || !name) return;
+  const label = job.output === 'report' ? '报告' : '长文';
+  tag.textContent = `作品 / 编辑 · ${label}`;
+  tag.hidden = false;
+  name.textContent = job.title || '';
+  name.hidden = false;
+}
+
+// 报告页在 iframe 里内联保存成功后，重新拉一次左侧表单，避免随后被旧内容覆盖
+window.addEventListener('message', (e) => {
+  if (e.data?.type !== 'mojuan:saved') return;
+  const id = state.editingJob;
+  if (!id || (e.data.jobId && e.data.jobId !== id)) return;
+  uiToast('右侧已保存，正在刷新左侧内容');
+  loadEditor(id).catch(() => {});
+});
 
 function figureReviewKey(jobId) {
   return `figreview:${jobId}`;
@@ -2930,6 +3186,7 @@ async function loadEditorContent(job, gen) {
     box.innerHTML = '<p class="hint">加载失败。</p>';
     return null;
   }
+  paintEditCrumb(job);
   state.editingJob = job.id;
   state.editingUrl = job.urls?.study || job.urls?.doc || job.url;
   state.dirty = false;
@@ -2942,7 +3199,7 @@ async function loadEditorContent(job, gen) {
   return { content, figs };
 }
 
-function editorBlockHtml(content, figs) {
+function editorBlockHtml(content, figs, { isReport = false } = {}) {
   return content.blocks
     .map((b, i) => {
       const f = figs?.figures?.[i];
@@ -2954,10 +3211,10 @@ function editorBlockHtml(content, figs) {
             ${editField('主张', 'claim', b.claim || '')}
             ${editField('正文', 'prose', (b.prose || []).join('\n'), true)}
             ${editField('定义', 'definition', b.definition || '', true)}
-            ${editField('例子', 'examples', (b.examples || []).join('\n'), true)}
-            ${editField('想一想', 'think', b.think || b.question || '')}
+            ${isReport ? '' : editField('例子', 'examples', (b.examples || []).join('\n'), true)}
+            ${isReport ? '' : editField('想一想', 'think', b.think || b.question || '')}
             ${editField('记住', 'recap', b.recap || '')}
-            ${editField('IP 台词', 'voice', b.voice || '')}
+            ${isReport ? '' : editField('导读旁白', 'voice', b.voice || '')}
           </div>
           <div class="edit-fig">
             <div class="thumb">${f?.svg || '<span class="hint">这一节没有图</span>'}</div>
@@ -2975,7 +3232,7 @@ function editorBlockHtml(content, figs) {
 
 function renderEditorBlocks(job, content, figs) {
   const box = $('#edit-blocks');
-  box.innerHTML = editorBlockHtml(content, figs);
+  box.innerHTML = editorBlockHtml(content, figs, { isReport: job.output === 'report' });
 
   box.querySelectorAll('[data-alt]').forEach((btn) =>
     btn.addEventListener('click', () => openAlternatives(job.id, btn)),
@@ -3085,12 +3342,26 @@ async function openAlternatives(jobId, btn) {
         const [idx, k] = pick.dataset.pick.split(':');
         pick.disabled = true;
         pick.textContent = '应用中…';
-        await api(`/api/job/${jobId}/figures/${idx}/select`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ figure: res.alternatives[Number(k)].figure }),
-        });
-        card.querySelector('.thumb').innerHTML = res.alternatives[Number(k)].svg;
+        try {
+          await api(`/api/job/${jobId}/figures/${idx}/select`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ figure: res.alternatives[Number(k)].figure }),
+          });
+        } catch (err) {
+          uiToast(err.message, 'error');
+          pick.disabled = false;
+          pick.textContent = '用这张';
+          return;
+        }
+        const alt = res.alternatives[Number(k)];
+        card.querySelector('.thumb').innerHTML = alt.svg;
+        if (state.overviewFigs?.figures?.[Number(idx)]) {
+          state.overviewFigs.figures[Number(idx)] = { ...alt.figure, svg: alt.svg };
+          if (!$('#fig-overview').hidden) renderFigureOverview(jobId, state.overviewContent, state.overviewFigs);
+        }
+        const h3 = card.querySelector('h3');
+        if (h3) h3.textContent = h3.textContent.replace(/·\s*[^·]+$/, `· ${alt.type || ''}`.trimEnd());
         setPreview(state.editingUrl);
         alts.innerHTML = '<p class="hint">已替换，预览已更新。</p>';
         pick.textContent = '已更新';
@@ -3244,14 +3515,15 @@ function shelfJobItems(data) {
         },
       ];
     }
+    const loose = (extra) => ({ title: j.title || '未命名', created: j.created || 0, id: j.id, ...extra });
     if (j.status === 'draft') {
-      return { title: j.title || '未命名', tag: '待确认', draft: true, id: j.id };
+      return loose({ tag: '待确认', draft: true });
     }
     if (j.status === 'brief') {
-      return { title: j.title || '未命名', tag: '资料', brief: true, id: j.id };
+      return loose({ tag: '资料', brief: true });
     }
     if (j.status === 'error') {
-      return { title: j.title || '未命名', tag: '中断', error: true, id: j.id };
+      return loose({ tag: '中断', error: true, errorMsg: j.error || '', stage: j.stage || '' });
     }
     if (j.status === 'running') {
       const progress = j.progress?.total ? ` · ${j.progress.done || 0}/${j.progress.total} 张图` : '';
@@ -3327,31 +3599,49 @@ function filterShelfItems(items) {
 }
 
 // 单条书架记录的 <li> 模板。
+function relTime(ts) {
+  const t = Number(ts) || 0;
+  if (!t) return '';
+  const diff = Date.now() - t;
+  if (diff < 60_000) return '刚刚';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  if (diff < 172_800_000) return '昨天';
+  const d = new Date(t);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return sameYear ? `${d.getMonth() + 1} 月 ${d.getDate()} 日` : `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
+}
+
 function shelfItemCard(it) {
   return it.running
     ? `<li>
-            <span class="name">${escText(it.title)}</span>
+            <span class="name">${escText(it.title)}${relTime(it.created) ? `<span class="meta"> · ${relTime(it.created)}</span>` : ''}</span>
             <span class="meta">${escText(it.stage || '')}</span>
             <span class="tag done">进行中</span>
             <button class="mini" data-running="${it.id}">查看进度</button>
+            <button class="mini" data-cancel-job="${it.id}">取消</button>
           </li>`
     : it.draft
     ? `<li>
-            <span class="name">${escText(it.title)}</span>
+            <span class="name">${escText(it.title)}${relTime(it.created) ? `<span class="meta"> · ${relTime(it.created)}</span>` : ''}</span>
             <span class="tag">待确认</span>
             <button class="mini" data-draft="${it.id}">继续提纲</button>
+            <button class="mini danger" data-del-job="${it.id}">删除</button>
           </li>`
     : it.brief
     ? `<li>
-            <span class="name">${escText(it.title)}</span>
+            <span class="name">${escText(it.title)}${relTime(it.created) ? `<span class="meta"> · ${relTime(it.created)}</span>` : ''}</span>
             <span class="tag">资料</span>
             <button class="mini" data-brief="${it.id}">查看简报</button>
+            <button class="mini danger" data-del-job="${it.id}">删除</button>
           </li>`
     : it.error
     ? `<li>
-            <span class="name">${escText(it.title)}</span>
+            <span class="name">${escText(it.title)}${relTime(it.created) ? `<span class="meta"> · ${relTime(it.created)}</span>` : ''}</span>
+            ${it.errorMsg ? `<span class="meta shelf-error" title="${escText(it.errorMsg)}">${escText(String(it.errorMsg).slice(0, 46))}</span>` : '<span class="meta"> </span>'}
             <span class="tag error">中断</span>
             <button class="mini" data-resume="${it.id}">继续</button>
+            <button class="mini danger" data-del-job="${it.id}">删除</button>
           </li>`
     : `<li>
             <span class="name">${it.url && safeHref(it.url) ? `<a class="name-link" href="${escText(safeHref(it.url))}" target="_blank" rel="noopener">${escText(it.title)}</a>` : escText(it.title)}${it.group ? `<span class="meta"> · ${escText(it.group)}</span>` : ''}${(it.versions && it.versions.length > 1) ? `<span class="ver-badge">${it.versions.length} 个版本</span>` : ''}</span>
@@ -3416,14 +3706,17 @@ async function shelfRegenJobClick(btn) {
   const label = btn.textContent;
   btn.disabled = true;
   btn.textContent = '处理中…';
+  const id = btn.dataset.regenJob;
+  const job = await api(`/api/job/${id}`).catch(() => null);
   try {
-    await api(`/api/job/${btn.dataset.regenJob}/regenerate`, {
+    await api(`/api/job/${id}/regenerate`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ scope }),
     });
     switchTab('make');
-    await pollJob(btn.dataset.regenJob, '');
+    showRunning({ ...job, id, title: job?.title || '', stage: '准备' }, 'job', job?.title || '');
+    await pollJob(id, job?.title || '');
   } catch (err) {
     uiToast(err.message, 'error');
     btn.disabled = false;
@@ -3456,10 +3749,13 @@ async function shelfDeleteClick(btn) {
 async function shelfResumeBookClick(btn) {
   btn.disabled = true;
   btn.textContent = '继续中…';
+  const id = btn.dataset.resumeBook;
+  const book = await api(`/api/book/${id}`).catch(() => null);
   try {
-    await api(`/api/book/${btn.dataset.resumeBook}/resume`, { method: 'POST' });
+    await api(`/api/book/${id}/resume`, { method: 'POST' });
     switchTab('make');
-    await pollBook(btn.dataset.resumeBook);
+    showRunning({ id, title: book?.title || '', current: book?.current || 0, chapters: book?.chapters?.length || 0, stage: '准备' }, 'book', book?.title || '');
+    await pollBook(id, book?.title || '');
   } catch (err) {
     uiToast(err.message, 'error');
     btn.disabled = false;
@@ -3490,10 +3786,13 @@ function shelfExportMdJobClick(btn) {
 async function shelfResumeClick(btn) {
   btn.disabled = true;
   btn.textContent = '继续中…';
+  const id = btn.dataset.resume;
+  const job = await api(`/api/job/${id}`).catch(() => null);
   try {
-    await api(`/api/job/${btn.dataset.resume}/resume`, { method: 'POST' });
+    await api(`/api/job/${id}/resume`, { method: 'POST' });
     switchTab('make');
-    await pollJob(btn.dataset.resume, '');
+    showRunning({ ...job, id, title: job?.title || '', stage: '准备' }, 'job', job?.title || '');
+    await pollJob(id, job?.title || '');
   } catch (err) {
     uiToast(err.message, 'error');
     btn.disabled = false;
@@ -3520,6 +3819,20 @@ function bindShelfEvents() {
   on('[data-export-md]', shelfExportMdClick);
   on('[data-export-md-job]', shelfExportMdJobClick);
   on('[data-resume]', shelfResumeClick);
+  on('[data-cancel-job]', shelfCancelClick);
+}
+
+async function shelfCancelClick(btn) {
+  if (!(await uiConfirm('取消这次生成？已经完成的部分会保留，之后可以从断点继续。'))) return;
+  btn.disabled = true;
+  try {
+    await api(`/api/job/${btn.dataset.cancelJob}/cancel`, { method: 'POST' });
+    uiToast('已请求取消');
+    renderShelf().catch(() => {});
+  } catch (err) {
+    uiToast(err.message, 'error');
+    btn.disabled = false;
+  }
 }
 
 const SHELF_SECTIONS = [
@@ -3543,6 +3856,14 @@ const FILTER_TO_SECTIONS = {
 function shelfBucketOf(it) {
   if (it.kind) return it.kind;
   return it.book || it.tag === '示例' || it.tag === '文件' ? 'book' : 'pending';
+}
+
+function resetShelfFilters() {
+  state.shelfQuery = '';
+  state.shelfFilter = 'all';
+  const input = $('#shelf-search');
+  if (input) input.value = '';
+  setShelfFilter('all');
 }
 
 function setShelfFilter(filter) {
@@ -3579,7 +3900,8 @@ async function renderShelf() {
         : hasQuery
           ? `没有匹配「${escText(String(state.shelfQuery).trim())}」的作品。`
           : '这个分类下还没有作品。'
-    }</span></li>`;
+    }</span>${hasQuery || state.shelfFilter !== 'all' ? '<button class="mini" id="shelf-reset">清空筛选</button>' : ''}</li>`;
+    $('#shelf-reset')?.addEventListener('click', resetShelfFilters);
     return;
   }
 
@@ -3602,7 +3924,7 @@ async function renderShelf() {
     if (emitted.has(verKey)) continue; // 同组只出一次（携带所有版本）
     emitted.add(verKey);
     const versions = (groupsByKey.get(verKey) || [it]).sort((a, b) => (b.created || 0) - (a.created || 0));
-    buckets[it.kind].push({ ...it, versions });
+    buckets[it.kind].push({ ...versions[0], versions });
   }
 
   const allowed = FILTER_TO_SECTIONS[state.shelfFilter];
@@ -3616,6 +3938,16 @@ async function renderShelf() {
     html += `<li class="shelf-group-head"><span>${escText(sec.label)}</span><i>${list.length}</i></li>`;
     html += list.map((it) => shelfItemCard(it)).join('');
   }
+  if (!shown) {
+    const hasQuery = Boolean(String(state.shelfQuery || '').trim());
+    $('#shelf').innerHTML = `<li class="shelf-empty"><span class="hint">${
+      hasQuery ? `没有匹配「${escText(String(state.shelfQuery).trim())}」的作品。` : '这个分类下还没有作品。'
+    }</span><button class="mini" id="shelf-reset">查看全部</button></li>`;
+    $('#shelf-reset')?.addEventListener('click', resetShelfFilters);
+    if (countEl) countEl.textContent = '0 件';
+    bindShelfEvents();
+    return;
+  }
   $('#shelf').innerHTML = html;
   if (countEl) countEl.textContent = `${shown} 件`;
 
@@ -3628,6 +3960,20 @@ $('#shelf-search')?.addEventListener('input', (e) => {
   state.shelfQuery = e.target.value;
   clearTimeout(state.shelfTimer);
   state.shelfTimer = setTimeout(() => renderShelf(), 180);
+});
+
+document.addEventListener('click', (e) => {
+  const summary = e.target.closest('.row-more > summary');
+  const menu = e.target.closest('.row-more');
+  if (summary) {
+    setTimeout(() => {
+      document.querySelectorAll('.row-more[open]').forEach((d) => { if (d !== summary.parentElement) d.removeAttribute('open'); });
+    }, 0);
+  } else if (menu && e.target.closest('button, a')) {
+    setTimeout(() => menu.removeAttribute('open'), 140);
+  } else if (!menu) {
+    document.querySelectorAll('.row-more[open]').forEach((d) => d.removeAttribute('open'));
+  }
 });
 
 $('.shelf-filters')?.addEventListener('click', (e) => {

@@ -23,7 +23,7 @@ import { composeDocument } from './src/pipeline/document.js';
 import { renderWebDoc } from './src/webdoc.js';
 import { renderReport } from './src/report.js';
 import { extractKeyInfo, missingEntities, missingViewpoints } from './src/pipeline/coverage.js';
-import { avToTranscript } from './src/av.js';
+import { avToTranscript, avCapabilities } from './src/av.js';
 import { renderTrajectory, renderTrajectoryFigureSvg } from './src/trajectory.js';
 import { figureLayout, checkTextOverlap, minTextNodeGap } from './src/trajectory-figure-layout.js';
 import { checkTrajectory } from './src/trajectory-check.js';
@@ -982,6 +982,7 @@ async function runJob(job, signal) {
 
   try {
     const resuming = Boolean(job.understanding || job.script || (job.log || []).length);
+    if (!job.startedAt) job.startedAt = Date.now();
     job.status = 'running';
     job.error = null;
     job.cancelRequested = false;
@@ -1487,6 +1488,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, {
         config: publicConfig(cfg),
         providers: PROVIDERS,
+        av: avCapabilities(cfg),
         books,
         files,
         library: [...bookStore.values()]
@@ -1631,17 +1633,25 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, await ping(cfg));
     }
 
-    if (url.pathname === '/api/models' && req.method === 'GET') {
-      const id = url.searchParams.get('provider');
-      const kind = ['text', 'image', 'all'].includes(url.searchParams.get('kind')) ? url.searchParams.get('kind') : 'text';
+    if (url.pathname === '/api/models' && (req.method === 'GET' || req.method === 'POST')) {
+      // POST 让「刚粘进去还没保存」的 key 也能用来拉列表，且不落到 URL 与访问日志里
+      const q = req.method === 'POST' ? await readJSON(req).catch(() => ({})) : Object.fromEntries(url.searchParams);
+      const id = q.provider;
+      const kind = ['text', 'image', 'all'].includes(q.kind) ? q.kind : 'text';
       const provider = findProvider(id);
       // 生图卡片可传自己的 baseUrl/key；否则用主模型配置。
-      const ownBase = String(url.searchParams.get('baseUrl') || '').trim();
-      const cfg = ownBase
-        ? { baseUrl: ownBase, apiKey: String(url.searchParams.get('apiKey') || '').trim() || (await resolveModelConfig({ provider: provider.id })).apiKey, protocol: 'openai', headers: {} }
+      const ownBase = String(q.baseUrl || '').trim();
+      const typedKey = String(q.apiKey || '').trim();
+      const cfg = ownBase || typedKey
+        ? {
+            baseUrl: ownBase || provider.baseUrl,
+            apiKey: typedKey || (await resolveModelConfig({ provider: provider.id })).apiKey,
+            protocol: ownBase ? 'openai' : provider.protocol,
+            headers: {},
+          }
         : await resolveModelConfig({ provider: provider.id });
       if (!cfg.apiKey && provider.id !== 'ollama') {
-        return send(res, 400, { error: '先在下面填好 key，再刷新列表' });
+        return send(res, 400, { error: '先填好 API Key，再刷新列表。' });
       }
       if (cfg.protocol !== 'openai') {
         return send(res, 200, { models: [], note: '这家服务商不支持自动拉取，请手动填模型名' });
@@ -2125,7 +2135,9 @@ const server = http.createServer(async (req, res) => {
       // 一键模式：调研完成后自动接「提纲/轨迹 → 画图」，不再让用户逐步确认。
       if (body.auto) {
         job.auto = { kind: body.autoKind === 'trajectory' ? 'trajectory' : 'longform', withFigures: body.withFigures !== false };
+        if (job.auto.kind === 'trajectory') job.output = 'trajectory';
       }
+      job.startedAt = Date.now();
       runningJobs.add(id);
       jobs.set(id, job);
       await saveJob(job);
@@ -2718,8 +2730,10 @@ const server = http.createServer(async (req, res) => {
       runningJobs.add(job.id);
       if (job.mode === 'topic' && !job.script) {
         job.cancelRequested = false;
-        if (job.output === 'trajectory') spawnClaimed(job, (j, s) => runTopicTrajectory(j, {}, s, { withFigures: j.noFigures !== true }));
-        else if (job.brief) spawnClaimed(job, (j, s) => runTopicOutline(j, {}, s));
+        const isTraj = job.output === 'trajectory' || job.auto?.kind === 'trajectory';
+        const noFigs = job.noFigures === true || job.auto?.withFigures === false;
+        if (isTraj) spawnClaimed(job, (j, s) => runTopicTrajectory(j, {}, s, { withFigures: !noFigs }));
+        else if (job.brief) spawnClaimed(job, (j, s) => runTopicOutline(j, { sectionCount: j.sectionCount }, s, { autoApprove: Boolean(j.auto), withFigures: !noFigs }));
         else spawnClaimed(job, runTopicResearch);
         return send(res, 200, { jobId: job.id });
       }
@@ -2966,7 +2980,17 @@ const server = http.createServer(async (req, res) => {
       const body = await readJSON(req, 50 * 1024 * 1024);
       if (!body || typeof body !== 'object') throw new Error('备份文件格式不对');
       if (body.config && typeof body.config === 'object') {
-        await saveConfig(body.config);
+        const current = await loadConfig();
+        const next = { ...body.config };
+        // 脱敏备份里密钥是空串，不能让它们盖掉本机已经配好的 key
+        const keep = (obj, keys, src) => {
+          for (const k of keys) if (obj && !obj[k] && src?.[k]) obj[k] = src[k];
+        };
+        keep(next, ['apiKey', 'folioToken'], current);
+        for (const group of ['imageGen', 'qiniu']) {
+          if (next[group]) keep(next[group], ['apiKey', 'accessKey', 'secretKey'], current[group]);
+        }
+        await saveConfig(next);
       }
       let restored = 0;
       if (Array.isArray(body.jobs)) {

@@ -5,9 +5,37 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { extractAudio, fetchFromUrl } from './videofetch.js';
+import { extractAudio, fetchFromUrl, toolPaths } from './videofetch.js';
 import { uploadToQiniu, normalizeQiniu, qiniuReady } from './qiniu.js';
 import { transcribeAudio } from './asr.js';
+
+const PASTE_HINT = '也可以展开「高级选项」直接把已有文字稿贴进来生成报告。';
+
+/**
+ * 音视频能力探测：让界面在用户点之前就说清楚哪条路走得通。
+ * 字幕路线只需要 yt-dlp；语音转写还要 ffmpeg + 七牛 + 百炼 key。
+ */
+export function avCapabilities(cfg = {}) {
+  const tools = toolPaths();
+  const q = normalizeQiniu(cfg);
+  return {
+    ffmpeg: Boolean(tools.ffmpeg),
+    ytdlp: Boolean(tools.ytdlp),
+    qiniu: qiniuReady(q),
+    asr: Boolean(cfg.apiKey),
+    get subtitleReady() { return Boolean(tools.ytdlp); },
+    get asrReady() { return Boolean(tools.ffmpeg && tools.ytdlp && qiniuReady(q) && cfg.apiKey); },
+  };
+}
+
+function missingAsrParts(caps) {
+  const miss = [];
+  if (!caps.ffmpeg) miss.push('本机 ffmpeg');
+  if (!caps.ytdlp) miss.push('本机 yt-dlp');
+  if (!caps.qiniu) miss.push('七牛上传配置');
+  if (!caps.asr) miss.push('百炼语音转写用的 API Key');
+  return miss;
+}
 
 /**
  * @param {object} cfg 完整配置（含 apiKey / imageGen.baseUrl / qiniu）
@@ -16,10 +44,6 @@ import { transcribeAudio } from './asr.js';
  * @returns {Promise<{title:string, transcript:string, sentences:any[], sourceKind:string, platform:string}>}
  */
 export async function avToTranscript(cfg, input, log = () => {}) {
-  const q = normalizeQiniu(cfg);
-  if (!qiniuReady(q)) {
-    throw new Error('转写需要先把音频传到公网：请在设置里填好七牛（bucket + 公开域名），或改用「贴转写文本」。');
-  }
   const work = await mkdtemp(path.join(os.tmpdir(), 'ib-av-'));
   try {
     let audioPath = '';
@@ -43,6 +67,12 @@ export async function avToTranscript(cfg, input, log = () => {}) {
       log('抽取音轨…');
       audioPath = await extractAudio(input.filePath, work);
       sourceKind = 'asr';
+    }
+
+    // 只有走到语音转写才需要公网上传：有字幕的链接不该被七牛拦住
+    const caps = avCapabilities(cfg);
+    if (!caps.asrReady) {
+      throw new Error(`语音转写还缺：${missingAsrParts(caps).join('、')}。${PASTE_HINT}`);
     }
 
     log('上传音频到七牛…');

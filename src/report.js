@@ -176,6 +176,10 @@ ${editable ? `
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || ('HTTP ' + res.status));
       hint.textContent = '已保存，正在刷新…';
+      // 嵌在工作台编辑器 iframe 里时，通知父页面重拉左侧表单，避免两边各改各的
+      if (window.parent && window.parent !== window) {
+        try { window.parent.postMessage({ type: 'mojuan:saved', jobId }, '*'); } catch {}
+      }
       setTimeout(() => location.reload(), 500);
     } catch (e) {
       saveBtn.disabled = false; saveBtn.textContent = '保存并重生成'; hint.textContent = '保存失败：' + e.message;

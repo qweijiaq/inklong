@@ -146,6 +146,7 @@
       <div id="src-av" hidden>
         <div class="field-group">
           <div class="group-head"><span>01</span><div><h3>音视频来源</h3><p>贴链接或拖文件，点一次「生成报告」即可，转写交给 AI。</p></div></div>
+          <p class="hint av-caps" id="av-caps" role="status" hidden></p>
           <label for="av-url">视频链接（可选）</label>
           <input id="av-url" class="ui-input" placeholder="B站 / YouTube / 抖音 / 小红书 链接" />
           <div class="dropzone" id="av-dropzone" tabindex="0" role="button" aria-label="上传音视频文件">
@@ -156,6 +157,10 @@
               <span class="hint" id="av-file-name">或点击选择 · mp3 / m4a / wav / mp4 / mov</span>
             </div>
             <button id="av-file-btn" class="ghost" type="button">选择文件</button>
+            <button id="av-file-clear" class="text-btn" type="button" hidden>移除文件</button>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <button class="ghost" id="av-paste" type="button">已有文字稿？直接粘贴</button>
           </div>
           <details class="cookie-fallback" id="av-cookie-fallback">
             <summary>链接抓不到？这里看兜底说明 <span>小红书 / 抖音 偶发要求登录时</span></summary>
@@ -278,8 +283,8 @@
         <p class="hint" id="setup-msg"></p>
       </div>
 
-      <div class="settings-card">
-        <div class="settings-card__head">
+      <details class="settings-card advanced">
+        <summary class="settings-card__head">
           <h2>视觉审稿</h2>
           <span class="status-pill" id="review-pill">关闭</span>
         </div>
@@ -300,10 +305,10 @@
           <button class="primary" id="review-save" type="button">保存审稿设置</button>
         </div>
         <p class="hint" id="review-state"></p>
-      </div>
+      </details>
 
-      <div class="settings-card">
-        <div class="settings-card__head">
+      <details class="settings-card advanced">
+        <summary class="settings-card__head">
           <h2>场景图生图（可选）</h2>
           <span class="status-pill" id="imagegen-pill">未启用</span>
         </div>
@@ -331,10 +336,10 @@
           <button class="primary" id="imagegen-save" type="button">保存生图配置</button>
         </div>
         <p class="hint" id="imagegen-state"></p>
-      </div>
+      </details>
 
-      <div class="settings-card">
-        <div class="settings-card__head">
+      <details class="settings-card advanced">
+        <summary class="settings-card__head">
           <h2>七牛云发布</h2>
           <span class="status-pill" id="qiniu-pill">未配置</span>
         </div>
@@ -363,7 +368,7 @@
           <button id="qiniu-test" type="button">测试 bucket</button>
         </div>
         <p class="hint" id="qiniu-msg"></p>
-      </div>
+      </details>
 
       <details class="settings-card advanced">
         <summary>发布、备份与缓存 <span>Folio · 恢复 · 清理</span></summary>
@@ -377,6 +382,9 @@
           <option value="series">按篇发布成系列（推荐）</option>
           <option value="book">合集发布为一篇</option>
         </select>
+        <div class="row row-actions" style="margin-top:10px">
+          <button class="primary" id="folio-save" type="button">保存 Folio 配置</button>
+        </div>
         <p class="hint" id="folio-state"></p>
 
         <span class="label-caption">备份与缓存</span>
@@ -396,7 +404,11 @@
 
   <section class="panel" id="tab-edit" role="tabpanel" aria-label="编辑">
     <div class="editor-page">
-      <button class="text-btn" id="edit-back" type="button">← 返回作品</button>
+      <div class="edit-crumb">
+        <button class="text-btn" id="edit-back" type="button">← 返回作品</button>
+        <span class="edit-crumb__tag" id="edit-kind" hidden></span>
+        <span class="edit-crumb__title" id="edit-name" hidden></span>
+      </div>
       <div class="editor-layout">
         <div class="editor-left">
           <div class="editor-bar">
@@ -472,6 +484,7 @@
     <footer class="traj-editor__foot">
       <button type="button" id="traj-editor-add">添加一站</button>
       <span class="hint" id="traj-editor-msg"></span>
+      <button type="button" class="ghost" id="traj-editor-save-open">保存并打开</button>
       <button type="button" class="primary" id="traj-editor-save">保存并重渲染</button>
     </footer>
   </div>
