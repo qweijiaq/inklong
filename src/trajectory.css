@@ -38,9 +38,24 @@ body {
   color: var(--ink);
   font-family: var(--serif);
   font-size: clamp(16px, 1.2vw, 18px);
-  line-height: 1.8;
+  line-height: 1.82;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
+
+::selection { background: var(--accent-soft); color: var(--ink); }
+
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink) 22%, transparent) transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+  background-color: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+*::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--ink) 38%, transparent); }
 
 /* 长卷四色板（陶土橙 / 靛蓝 / 玉绿 / 绯红）。值与 src/theme.js 的
    trajectoryThemes 逐项对应，两边要一起改。默认 tone 也是陶土橙。 */
@@ -228,6 +243,7 @@ html[data-theme="dark"] .traj[data-tone="crimson"] {
   line-height: 1.1;
   letter-spacing: -.02em;
   color: var(--accent);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .traj-highlights span {
@@ -267,13 +283,16 @@ html[data-theme="dark"] .traj[data-tone="crimson"] {
   margin-top: 38px;
   font-family: var(--sans);
   font-size: 11px;
-  letter-spacing: .12em;
+  font-weight: 500;
+  letter-spacing: .14em;
   color: var(--ink);
   text-decoration: none;
-  border-bottom: 1px solid var(--ink);
-  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line-strong);
+  padding-bottom: 5px;
+  transition: color .2s ease, border-color .2s ease;
 }
-.traj-scroll span { display: inline-block; transition: transform .2s ease; }
+.traj-scroll:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.traj-scroll span { display: inline-block; transition: transform .22s cubic-bezier(.22, 1, .36, 1); }
 .traj-scroll:hover span { transform: translateY(3px); }
 
 .traj-map-band {
@@ -301,8 +320,9 @@ html[data-theme="dark"] .traj[data-tone="crimson"] {
 .traj-map-scroll {
   background: var(--surface);
   border: 1px solid var(--line);
-  padding: 30px 26px 18px;
-  box-shadow: 6px 7px 0 color-mix(in srgb, var(--ink) 5%, transparent);
+  border-radius: 14px;
+  padding: 32px 28px 20px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent), 0 14px 36px -14px color-mix(in srgb, var(--ink) 11%, transparent);
   overflow-x: auto;
 }
 .traj-map-hint { display: none; }
@@ -430,15 +450,24 @@ html.js .traj-stop.is-visible { opacity: 1; transform: none; }
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: var(--paper);
+  background: var(--surface);
   border: 1px solid var(--accent);
+  box-shadow: 0 0 0 4px var(--paper), 0 4px 12px -4px color-mix(in srgb, var(--accent) 28%, transparent);
   color: var(--accent);
   font-family: var(--sans);
-  font-size: 9px;
-  letter-spacing: .06em;
+  font-size: 9.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .04em;
   position: relative;
   z-index: 2;
   margin-top: 7px;
+  transition: transform .24s cubic-bezier(.22, 1, .36, 1), background-color .2s ease, color .2s ease;
+}
+.traj-stop:hover .traj-marker {
+  background: var(--accent);
+  color: var(--surface);
+  transform: scale(1.06);
 }
 .traj-marker::after {
   content: "";
@@ -454,11 +483,17 @@ html.js .traj-stop.is-visible { opacity: 1; transform: none; }
 
 .traj-card {
   position: relative;
-  width: min(100%, 460px);
-  padding: 16px 20px 18px;
+  width: min(100%, 468px);
+  padding: 20px 24px 22px;
   background: var(--surface);
   border: 1px solid var(--line);
-  box-shadow: 5px 6px 0 color-mix(in srgb, var(--ink) 6%, transparent);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent), 0 12px 32px -14px color-mix(in srgb, var(--ink) 11%, transparent);
+  transition: transform .28s cubic-bezier(.22, 1, .36, 1), box-shadow .28s cubic-bezier(.22, 1, .36, 1), border-color .22s ease;
+}
+.traj-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--ink) 5%, transparent), 0 18px 40px -14px color-mix(in srgb, var(--ink) 15%, transparent);
 }
 .traj-card::after {
   content: "";
@@ -467,16 +502,18 @@ html.js .traj-stop.is-visible { opacity: 1; transform: none; }
   width: calc(clamp(20px, 4vw, 70px) + 38px);
   height: 1px;
   background: var(--line-strong);
-  opacity: .8;
+  opacity: .72;
 }
 .traj-stop.left .traj-card::after { right: calc(-1 * (clamp(20px, 4vw, 70px) + 38px)); }
 .traj-stop.right .traj-card::after { left: calc(-1 * (clamp(20px, 4vw, 70px) + 38px)); }
-.traj-stop.right .traj-card { transform: rotate(-.35deg); }
-.traj-stop.left .traj-card { transform: rotate(.35deg); }
+.traj-stop.right .traj-card { transform: rotate(-.2deg); }
+.traj-stop.left .traj-card { transform: rotate(.2deg); }
+.traj-stop.right .traj-card:hover,
+.traj-stop.left .traj-card:hover { transform: translateY(-2px) rotate(0deg); }
 /* 入场带一点横向分量：左列从左、右列从右，和交替时间线的方向对上。
    位移只有 34px，且 .traj 本身就是 overflow: hidden，不会撑出横向滚动条。 */
-html.js .traj-stop:not(.is-visible).left .traj-card { transform: translateX(-34px) rotate(.35deg); }
-html.js .traj-stop:not(.is-visible).right .traj-card { transform: translateX(34px) rotate(-.35deg); }
+html.js .traj-stop:not(.is-visible).left .traj-card { transform: translateX(-34px) rotate(.2deg); }
+html.js .traj-stop:not(.is-visible).right .traj-card { transform: translateX(34px) rotate(-.2deg); }
 
 .traj-icon {
   position: absolute;
@@ -571,8 +608,9 @@ html.js .traj-stop:not(.is-visible).right .traj-card { transform: translateX(34p
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
-  padding: 4px 8px;
+  padding: 4px 10px;
   border: 1px solid var(--line);
+  border-radius: 8px;
   background: var(--paper);
   font-size: 11px;
   line-height: 1.5;
@@ -592,8 +630,9 @@ html.js .traj-stop:not(.is-visible).right .traj-card { transform: translateX(34p
 
 .traj-aside {
   margin-top: 16px;
-  padding: 11px 13px 12px;
-  border-left: 2px solid var(--accent);
+  padding: 12px 15px 13px;
+  border-left: 2.5px solid var(--accent);
+  border-radius: 0 9px 9px 0;
   background: var(--paper);
 }
 .traj-aside span {
@@ -672,8 +711,9 @@ html.js .traj-stop:not(.is-visible).right .traj-card { transform: translateX(34p
 
 .traj-code {
   margin: 16px 0 0;
-  padding: 12px 14px;
+  padding: 13px 16px;
   border: 1px solid var(--line);
+  border-radius: 10px;
   background: color-mix(in srgb, var(--ink) 4%, var(--paper));
   overflow-x: auto;
 }
@@ -713,9 +753,10 @@ html.js .traj-stop:not(.is-visible).right .traj-card { transform: translateX(34p
 }
 .traj-figure-body {
   border: 1px solid var(--line);
+  border-radius: 14px;
   background: var(--surface);
-  padding: clamp(14px, 2.4vw, 26px);
-  box-shadow: 6px 7px 0 color-mix(in srgb, var(--ink) 5%, transparent);
+  padding: clamp(16px, 2.6vw, 30px);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent), 0 14px 36px -14px color-mix(in srgb, var(--ink) 11%, transparent);
   overflow-x: auto;
 }
 .traj-route, .traj-relations { display: block; width: 100%; height: auto; }
@@ -918,8 +959,9 @@ html.js .traj-stop:not(.is-visible).right .traj-card { transform: translateX(34p
 }
 .traj-compare span {
   flex: 1;
-  padding: 9px 10px;
+  padding: 9px 11px;
   border: 1px solid var(--line);
+  border-radius: 9px;
   background: var(--paper);
   text-align: center;
   line-height: 1.45;
@@ -951,8 +993,9 @@ html.js .traj-stop:not(.is-visible).right .traj-card { transform: translateX(34p
 
 .traj-issue {
   margin-top: 14px;
-  padding: 8px 10px;
-  border-left: 2px solid var(--danger);
+  padding: 9px 12px;
+  border-left: 2.5px solid var(--danger);
+  border-radius: 0 8px 8px 0;
   background: color-mix(in srgb, var(--danger) 5%, var(--paper));
   font-family: var(--sans);
   font-size: 11px;
@@ -1091,21 +1134,28 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 /* 深浅色手动切换：与 webdoc 的 .theme-toggle 同一套做法，位置按长卷放在右上角。 */
 .theme-toggle {
   position: fixed;
-  top: 14px;
-  right: 14px;
+  top: 16px;
+  right: 16px;
   z-index: 40;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   border: 1px solid var(--line-strong);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
   color: var(--ink);
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
-  box-shadow: 2px 2px 0 color-mix(in srgb, var(--ink) 10%, transparent);
+  box-shadow: 0 2px 10px -2px color-mix(in srgb, var(--ink) 14%, transparent);
+  transition: border-color .2s ease, transform .2s cubic-bezier(.22, 1, .36, 1), box-shadow .2s ease;
 }
-.theme-toggle:hover { border-color: var(--accent); }
+.theme-toggle:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px -4px color-mix(in srgb, var(--ink) 18%, transparent);
+}
 .theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 @media (max-width: 860px) {

@@ -113,9 +113,22 @@ body {
   color: var(--ink);
   font-family: var(--serif);
   font-size: clamp(16px, 1.25vw, 18px);
-  line-height: 1.82;
+  line-height: 1.84;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
+
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink) 22%, transparent) transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+  background-color: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+*::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--ink) 38%, transparent); }
 
 /* body 的 fixed 背景兜底：桌面端保留 fixed 让噪点纹理静止（观感不变）；
    iOS Safari 上 fixed 背景滚动时抖动、动态视口下尺寸算错，触屏设备改回 scroll；
@@ -179,6 +192,7 @@ body {
   letter-spacing: -.02em;
   max-width: 26ch;
   margin: 0 0 26px;
+  text-wrap: balance;
 }
 
 .hero-dek {
@@ -212,13 +226,16 @@ body {
   margin-top: 46px;
   font-family: var(--sans);
   font-size: 12px;
-  letter-spacing: .12em;
+  font-weight: 500;
+  letter-spacing: .14em;
   color: var(--ink);
   text-decoration: none;
-  border-bottom: 1px solid var(--ink);
-  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line-strong);
+  padding-bottom: 5px;
+  transition: color .2s ease, border-color .2s ease;
 }
-.hero-scroll span { display: inline-block; transition: transform .2s ease; }
+.hero-scroll:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.hero-scroll span { display: inline-block; transition: transform .22s cubic-bezier(.22, 1, .36, 1); }
 .hero-scroll:hover span { transform: translateY(3px); }
 
 .doc-toc {
@@ -227,8 +244,9 @@ body {
   z-index: 30;
   margin: 0 -32px;
   padding: 0 32px;
-  background: color-mix(in srgb, var(--paper) 92%, transparent);
-  backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--paper) 84%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
   border-bottom: 1px solid var(--line);
 }
 .doc-toc-inner {
@@ -266,10 +284,12 @@ body {
   text-decoration: none;
   font-family: var(--sans);
   font-size: 11px;
+  font-weight: 500;
   letter-spacing: .06em;
   color: var(--ink-faint);
   padding: 18px 0;
   border-bottom: 2px solid transparent;
+  transition: color .18s ease, border-color .18s ease;
 }
 .doc-toc a span { color: var(--accent); font-size: 9px; }
 .doc-toc a:hover { color: var(--ink); }
@@ -328,6 +348,7 @@ body {
   letter-spacing: -.01em;
   margin: 0 0 16px;
   max-width: 20ch;
+  text-wrap: balance;
 }
 
 .doc-claim,
@@ -369,11 +390,14 @@ body {
 .doc-figure-photo { max-width: 620px; }
 .doc-figure-frame {
   /* 图底永远贴浅纸面（--figure-frame-bg 在深色表里翻成 #f2efe6），
-     描边沿用 --line-strong：深色下即 folioDark 的 #514d44，不再单独写十六进制。 */
+     描边沿用 --line / --line-strong，不额外引入偏离 folio 的色值。 */
   background: var(--figure-frame-bg);
-  border-top: 1px solid var(--line-strong);
-  border-bottom: 1px solid var(--line-strong);
-  padding: clamp(10px, 2vw, 22px);
+  border: 1px solid var(--line);
+  border-top-color: var(--line-strong);
+  border-bottom-color: var(--line-strong);
+  border-radius: 12px;
+  padding: clamp(14px, 2.2vw, 24px);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent), 0 12px 30px -16px color-mix(in srgb, var(--ink) 11%, transparent);
 }
 .doc-figure-frame svg {
   display: block;
@@ -412,12 +436,12 @@ body {
 }
 
 .doc-quote {
-  margin: 34px 0;
-  padding: 0 0 0 24px;
-  border-left: 1px solid var(--accent);
+  margin: 36px 0;
+  padding: 2px 0 2px 24px;
+  border-left: 2.5px solid var(--accent);
   font-family: var(--hand);
   font-size: clamp(1.35rem, 2.2vw, 1.8rem);
-  line-height: 1.55;
+  line-height: 1.58;
   color: var(--ink);
 }
 
@@ -448,16 +472,19 @@ body {
 
 .doc-question {
   background: var(--surface);
-  padding: 16px 18px 18px;
+  padding: 18px 20px 20px;
   border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 3%, transparent);
 }
 
 .doc-remember,
 .doc-takeaway {
-  margin-top: 30px;
-  padding: 18px 20px;
+  margin-top: 32px;
+  padding: 20px 22px;
   background: var(--accent-soft);
   border: 1px solid var(--line-strong);
+  border-radius: 12px;
 }
 .doc-remember p,
 .doc-takeaway p {
@@ -520,17 +547,24 @@ body {
   right: 18px;
   bottom: 18px;
   z-index: 40;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   border: 1px solid var(--line-strong);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
   color: var(--ink);
   font-size: 14px;
   cursor: pointer;
-  box-shadow: 2px 2px 0 color-mix(in srgb, var(--ink) 10%, transparent);
+  box-shadow: 0 2px 10px -2px color-mix(in srgb, var(--ink) 14%, transparent);
+  transition: border-color .2s ease, transform .2s cubic-bezier(.22, 1, .36, 1), box-shadow .2s ease;
 }
-.theme-toggle:hover { border-color: var(--accent); }
+.theme-toggle:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px -4px color-mix(in srgb, var(--ink) 18%, transparent);
+}
 
 a { color: var(--accent); }
 a:focus-visible,
