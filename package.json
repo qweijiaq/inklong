@@ -16,7 +16,8 @@
     "pipeline": "node src/pipeline/run.js",
     "bench": "node scripts/quality-bench.js",
     "daily:trajectory": "node scripts/daily-trajectory.js",
-    "daily:trajectory:dry": "node scripts/daily-trajectory.js --dry-run"
+    "daily:trajectory:dry": "node scripts/daily-trajectory.js --dry-run",
+    "first-run:check": "node scripts/first-run-check.mjs"
   },
   "dependencies": {
     "@antv/infographic": "^0.2.20",

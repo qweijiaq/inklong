@@ -989,6 +989,7 @@ function paintSetupBanner() {
 }
 
 function updateModelHint() {
+  paintSetupBanner();
   if (!ui.provider) return;
   if (state.source === 'builtin') {
     $('#model-hint').textContent = '示例长文已经做好了，直接打开即可。要生成自己的内容，点上方任一模式。';
@@ -1006,7 +1007,6 @@ function updateModelHint() {
     return;
   }
   $('#model-hint').textContent = `当前：${p.name} · ${model || '未选择'}`;
-  paintSetupBanner();
 }
 
 function updateGenerateState() {
