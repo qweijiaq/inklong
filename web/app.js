@@ -12,6 +12,7 @@ const state = {
   shelfFilter: 'all',
   runTimer: null,
   av: null,
+  maxRunning: 2,
 };
 
 const ui = {};
@@ -104,6 +105,10 @@ function makeSelect(host, { items, value, onChange, label, search: withSearch = 
   function open() {
     closeAllOpenSelects();
     menu.hidden = false;
+    // 靠近视口底部时向上展开，否则菜单会被屏幕边缘裁掉
+    const rect = btn.getBoundingClientRect();
+    const below = window.innerHeight - rect.bottom;
+    menu.classList.toggle('is-up', below < 240 && rect.top > below);
     openSelects.add(close);
     btn.setAttribute('aria-expanded', 'true');
     search.value = '';
@@ -208,6 +213,18 @@ function upgradeSelect(select) {
 
   new MutationObserver(() => host._set(nativeOptions(select), select.value))
     .observe(select, { childList: true, subtree: true });
+
+  // 原生 <select> 被藏起来后，<label for> 会点了没反应，转发给自定义按钮
+  const btn = host.querySelector('.ui-select__btn');
+  if (btn && select.id) {
+    document.querySelectorAll(`label[for="${select.id}"]`).forEach((lb) => {
+      lb.style.cursor = 'pointer';
+      lb.addEventListener('click', (e) => {
+        e.preventDefault();
+        btn.click();
+      });
+    });
+  }
 }
 
 function upgradeAllSelects(root = document) {
@@ -605,7 +622,7 @@ document.addEventListener('click', (e) => {
 
 async function generateTrajFigures(btn) {
   const id = btn.dataset.trajFigures;
-  const replace = /重配/.test(btn.textContent);
+  const replace = btn.dataset.mode === 'replace';
   if (replace && !(await uiConfirm('重配会替换当前轨迹里的全部图解（正文不动）。继续？'))) return;
   const label = btn.textContent;
   btn.disabled = true;
@@ -617,7 +634,7 @@ async function generateTrajFigures(btn) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ mode: replace ? 'replace' : 'append' }),
     });
-    uiToast(`已补 ${res.added} 张图解（共 ${res.total} 张，${res.source === 'fallback' ? '结构兜底' : '模型规划'}）`);
+    uiToast(`已补 ${res.added} 张图解（共 ${res.total} 张，${res.source === 'fallback' ? '按结构自动生成' : 'AI 智能规划'}）`);
     renderShelf();
     if (res.url) window.open(res.url, '_blank', 'noopener');
   } catch (err) {
@@ -849,17 +866,17 @@ const MODE_COPY = {
   trajectory: {
     kicker: '一条线',
     title: '先给这条线一个主题',
-    note: '给出主题，其余交给 AI：自动调研、规划、写稿、配图、成页。中途可随时取消。',
+    note: '给出主题，其余交给 AI：自动调研、规划、写稿、配图、成页。约 3-6 分钟（开 AI 生图每张再多加约 1 分钟），中途可随时取消。',
   },
   longform: {
     kicker: '一篇长文',
     title: '先给这篇长文一个主题',
-    note: '给出主题，其余交给 AI：自动调研、提纲、写稿、配图、成页。中途可随时取消。',
+    note: '给出主题，其余交给 AI：自动调研、提纲、写稿、配图、成页。约 2-4 分钟（开 AI 生图每张再多加约 1 分钟），中途可随时取消。',
   },
   text: {
     kicker: '从文本开始',
     title: '把现成的文字放进来',
-    note: '同一段文本重复生成会用缓存，不再消耗 token；中途失败可以从断点继续。',
+    note: '同一段文本重复生成会用缓存，不重复花额度。约 1-3 分钟，中途失败可以从断点继续。',
   },
   av: {
     kicker: '音视频',
@@ -1034,6 +1051,7 @@ async function loadState() {
   state.books = data.books;
   state.jobs = data.jobs;
   state.av = data.av || null;
+  state.maxRunning = data.maxRunning || 2;
   paintAvCaps();
 
   ui.provider = makeSelect($('#provider'), {
@@ -1088,9 +1106,9 @@ async function loadState() {
       ? '填了模型但还没有可用 key（主模型也没配 key），场景图仍用手绘 SVG。'
       : '未启用：场景图仍用手绘 SVG。填「生图模型」即可，地址和 key 可留空复用主模型。';
   $('#folio-state').textContent = data.config.hasFolioToken
-    ? '已保存 token（不显示）。发布时会创建一篇 folio 草稿并上传插图。'
-    : '还没有保存 token。发布前先在 folio 登录，从浏览器本地存储复制 token。';
-  $('#folio-token').placeholder = data.config.hasFolioToken ? '已保存，留空不修改' : '登录 folio 后从浏览器本地存储复制 token';
+    ? '已保存密钥（不显示）。发布时会在 Folio 建一篇草稿并上传插图。'
+    : '还没有保存密钥。先在 Folio 登录，从浏览器本地存储里复制 token 贴到这里。';
+  $('#folio-token').placeholder = data.config.hasFolioToken ? '已保存，留空不修改' : '登录 Folio 后从浏览器本地存储复制 token';
   const q = data.config.qiniu || {};
   $('#qiniu-ak').placeholder = q.hasAccessKey ? '已保存，留空不修改' : '七牛 AccessKey';
   $('#qiniu-sk').placeholder = q.hasSecretKey ? '已保存，留空不修改' : '七牛 SecretKey';
@@ -1118,7 +1136,9 @@ function showRunningBanner(jobs, library) {
   el.hidden = false;
   const title = job?.title || book?.title || '未命名';
   $$('.tabs .tab').forEach((t) => t.classList.toggle('is-busy', t.dataset.tab === 'make'));
-  el.innerHTML = `正在生成《${escText(title)}》<button id="view-running">查看进度</button>`;
+  const running = jobs.filter((j) => j.status === 'running').length + library.filter((b) => b.status === 'running').length;
+  const cap = state.maxRunning || 2;
+  el.innerHTML = `正在生成（${running}/${cap}）《${escText(title)}》<button id="view-running">查看进度</button>`;
   $('#view-running').addEventListener('click', () => {
     switchTab('make');
     if (job) showRunning(job, 'job', title);
@@ -1211,7 +1231,7 @@ async function saveConfig() {
   $('#folio-token').value = '';
   updateModelHint();
   paintConfigPills(state.config);
-  $('#setup-msg').textContent = '已保存。key 与 token 只存在本机的 .data/config.json。';
+  $('#setup-msg').textContent = '已保存。密钥只存在你这台电脑本地，不会上传。';
 }
 
 $('#save-config').addEventListener('click', async () => {
@@ -1247,7 +1267,7 @@ $('#folio-save')?.addEventListener('click', async () => {
     });
     state.config = data.config;
     $('#folio-token').value = '';
-    $('#folio-token').placeholder = state.config?.hasFolioToken ? '已保存，留空不修改' : '登录 folio 后从浏览器本地存储复制 token';
+    $('#folio-token').placeholder = state.config?.hasFolioToken ? '已保存，留空不修改' : '登录 Folio 后从浏览器本地存储复制 token';
     $('#folio-state').textContent = state.config?.hasFolioToken ? '已保存。token 只存在你这台电脑里。' : '已保存地址，还没填 token。';
     paintConfigPills(state.config);
   } catch (err) {
@@ -1593,7 +1613,7 @@ $('#restore-file').addEventListener('change', async (e) => {
 $('#make-book').addEventListener('click', async () => {
   const picks = [...document.querySelectorAll('[data-check]:checked')].map((x) => Number(x.dataset.check));
   if (picks.length === 0) return uiToast('至少选一篇', 'error');
-  if (!(await uiConfirm(`生成 ${picks.length} 篇会逐篇调用模型，可能消耗较多 token。继续？`))) return;
+  if (!(await uiConfirm(`生成 ${picks.length} 篇会逐篇调用模型，可能消耗较多额度。继续？`))) return;
   const chapters = picks.map((i) => state.ingest[i]).map((c) => ({ title: c.title, text: c.text, truncated: Boolean(c.truncated) }));
   const btn = $('#make-book');
   btn.disabled = true;
@@ -1694,7 +1714,11 @@ function uploadIngest(file, onProgress) {
     xhr.setRequestHeader('content-type', 'application/octet-stream');
     xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
     xhr.upload.onprogress = (ev) => {
-      if (ev.lengthComputable) onProgress(ev.loaded / ev.total);
+      if (!ev.lengthComputable) return;
+      const ratio = ev.loaded / ev.total;
+      onProgress(ratio);
+      // 传完之后服务端还要拆 PDF，这段时间最容易让人以为死机
+      if (ratio >= 1) onProgress(1, true);
     };
     xhr.onload = () => {
       let data = {};
@@ -1732,20 +1756,41 @@ $('#file').addEventListener('change', async (e) => {
   btn.textContent = '取消上传';
   $('#file-name').textContent = `${file.name} · 上传 0%`;
   try {
-    const res = await uploadIngest(file, (ratio) => {
-      $('#file-name').textContent = `${file.name} · 上传 ${Math.round(ratio * 100)}%`;
+    const res = await uploadIngest(file, (ratio, parsing) => {
+      $('#file-name').textContent = parsing
+        ? `${file.name} · 正在解析章节…`
+        : `${file.name} · 上传 ${Math.round(ratio * 100)}%`;
     });
-    $('#file-name').textContent = `${file.name} · 解析中…`;
     $('#file-name').textContent = `${file.name} · 共 ${res.chapters.length} 篇`;
     state.ingest = res.chapters;
-    $('#chapter-list').innerHTML = res.chapters
-      .map(
-        (c) =>
-          `<label class="chapter-row"><input type="checkbox" data-check="${c.index}" checked /><span class="name" data-chapter="${c.index}">${escText(c.title)}</span><span class="chars">${
-            c.truncated ? `超长，仅用前 ${(60000 / 10000).toFixed(0)} 万字` : `${c.chars} 字`
-          }</span></label>`,
-      )
-      .join('');
+    $('#chapter-list').innerHTML = `<div class="chapter-tools">
+        <button type="button" class="mini" id="chapter-all">取消全选</button>
+        <span class="hint" id="chapter-count"></span>
+      </div>`
+      + res.chapters
+        .map(
+          (c) =>
+            `<div class="chapter-row"><label class="chapter-check"><input type="checkbox" data-check="${c.index}" checked />选入</label><button type="button" class="name" data-chapter="${c.index}">${escText(c.title)}</button><span class="chars">${
+              c.truncated ? `超长，仅用前 ${(60000 / 10000).toFixed(0)} 万字` : `${c.chars} 字`
+            }</span></div>`,
+        )
+        .join('');
+    const syncChapterCount = () => {
+      const boxes = [...$('#chapter-list').querySelectorAll('[data-check]')];
+      const n = boxes.filter((b) => b.checked).length;
+      const el = $('#chapter-count');
+      if (el) el.textContent = `已选 ${n} / ${boxes.length} 篇`;
+      const all = $('#chapter-all');
+      if (all) all.textContent = n === boxes.length ? '取消全选' : '全选';
+    };
+    $('#chapter-all').addEventListener('click', () => {
+      const boxes = [...$('#chapter-list').querySelectorAll('[data-check]')];
+      const turn = !boxes.every((b) => b.checked);
+      boxes.forEach((b) => { b.checked = turn; });
+      syncChapterCount();
+    });
+    $('#chapter-list').addEventListener('change', (e) => { if (e.target.matches('[data-check]')) syncChapterCount(); });
+    syncChapterCount();
     $('#chapter-box').hidden = false;
     $('#make-book').hidden = false;
     $('#chapter-list').querySelectorAll('[data-chapter]').forEach((b) =>
@@ -1788,9 +1833,17 @@ function bindSegmented(root = document) {
 }
 
 function showLog(lines) {
+  const wrap = $('#log-wrap');
   const el = $('#log');
-  el.hidden = false;
-  el.textContent = lines.join('\n');
+  if (!wrap || !el) return;
+  const list = Array.isArray(lines) ? lines : [String(lines || '')];
+  wrap.hidden = list.length === 0;
+  el.textContent = list.join('\n');
+  const last = list[list.length - 1] || '';
+  const peek = $('#log-peek');
+  if (peek) peek.textContent = last.length > 56 ? `${last.slice(0, 56)}…` : last;
+  // 出错时自动展开，方便直接复制排障；平时收着不吓人
+  if (/失败|错误|中断|不合格|Error/i.test(last)) wrap.open = true;
   el.scrollTop = el.scrollHeight;
 }
 
@@ -1898,7 +1951,7 @@ function showBookResult(book, partial = false) {
   const box = $('#result');
   box.hidden = false;
   const stats = book.stats
-    ? `模型调用 ${book.stats.calls} 次${book.stats.http && book.stats.http !== book.stats.calls ? ` · 实际请求 ${book.stats.http} 次（含重试）` : ''}${book.stats.input ? ` · 输入 ${book.stats.input} tokens · 输出 ${book.stats.output} tokens` : ''}`
+    ? `模型调用 ${book.stats.calls} 次${book.stats.http && book.stats.http !== book.stats.calls ? ` · 实际请求 ${book.stats.http} 次（含重试）` : ''}${book.stats.input ? ` · 用了 ${book.stats.input} / ${book.stats.output} 额度` : ''}`
     : '';
   const dup = book.duplicates?.length ? `<p class="hint">发现 ${book.duplicates.length} 处跨篇重复，可在「编辑」里查看。</p>` : '';
   const chapters = book.chapters || [];
@@ -2086,8 +2139,8 @@ function showTrajectoryResult(job, title) {
       <button data-export-traj="${job.id}">导出网页包</button>
       <button data-export-xhs="${job.id}">小红书 18 张</button>
       <button data-publish-qiniu="${job.id}">发布到七牛</button>
-      <button data-verify="${job.id}">核查资料</button>
-      <button data-edit-traj="${job.id}">编辑轨迹</button>
+      <button data-verify="${job.id}">核查事实</button>
+      <button data-edit-traj="${job.id}">编辑站点</button>
       <button class="ghost" data-retraj="${job.id}">重做一遍</button>
     </div>
     ${
@@ -2163,8 +2216,8 @@ function showResult(job, title) {
         .join('')}
     </div>
     <div class="row" style="margin-top:12px">
-      <button data-regen="figures">重新配图</button>
-      <button data-regen="all" class="ghost">重新生成</button>
+      <button data-regen="figures" data-regen-scope="figures">重画插图</button>
+      <button data-regen="all" data-regen-scope="all" class="ghost">整篇重来</button>
       <button data-export="${job.id}">导出网页包</button>
       <button data-publish-qiniu="${job.id}">发布到七牛</button>
       ${safeHref(job.qiniuUrl) ? `<button class="ghost" data-copy="${escText(safeHref(job.qiniuUrl))}">复制链接</button>` : ''}
@@ -2210,7 +2263,7 @@ function showResult(job, title) {
   box.querySelectorAll('[data-regen]').forEach((b) =>
     b.addEventListener('click', async () => {
       const scope = b.dataset.regen;
-      if (!(await uiConfirm(scope === 'all' ? '重新生成会重新理解原文并重写讲稿，会消耗较多 token。继续？' : '重新配图会重新调用模型生成插图。继续？'))) return;
+      if (!(await uiConfirm(scope === 'all' ? '整篇重来会重新理解原文并重写讲稿，消耗较多额度。继续？' : '重画插图会重新调用模型生成插图。继续？'))) return;
       const label = b.textContent;
       b.disabled = true;
       b.textContent = scope === 'all' ? '重新生成中…' : '重新配图中…';
@@ -2607,7 +2660,7 @@ function showError(job, title) {
   const cancelled = job.stage === '已取消' || /取消/.test(job.error || '');
   box.innerHTML = `<div class="run-head"><span class="run-dot is-off" aria-hidden="true"></span><h3>${cancelled ? '已取消' : '生成中断了'}</h3></div>
     <p class="hint">${escText(job.error || '未知错误')}</p>
-    <p class="hint">已经完成的部分都存下来了（理解、讲稿、画好的图）。点「从断点继续」只会补没做完的，不会重新消耗前面的 token。</p>
+    <p class="hint">已经完成的部分都存下来了（理解、讲稿、画好的图）。点「从断点继续」只会补没做完的部分，不会重复花前面的额度。</p>
     <div class="row">
       ${/API key|api 键|还没有填 API key|401|未配置/i.test(job.error || '') ? '<button class="primary" id="goto-setup-for-key">去设置检查密钥</button>' : '<button class="primary" id="resume-job">从断点继续</button>'}
       ${job.error ? `<button class="ghost" id="copy-error">复制错误信息</button>` : ''}
@@ -2685,6 +2738,18 @@ $('#generate').addEventListener('click', async () => {
 // 音视频取材/转写/生成报告
 let avState = { file: null, sourceMeta: null };
 const avDrop = $('#av-dropzone');
+function paintTextCount() {
+  const box = $('#text');
+  const el = $('#text-count');
+  if (!box || !el) return;
+  const n = box.value.trim().length;
+  if (n === 0) el.textContent = '';
+  else if (n < 50) el.textContent = `已输入 ${n.toLocaleString('zh-CN')} 字，还差 ${50 - n} 字达到 50 字门槛`;
+  else if (n > 60000) el.textContent = `已输入 ${n.toLocaleString('zh-CN')} 字，超出 6 万字的部分会自动截断`;
+  else el.textContent = `已输入 ${n.toLocaleString('zh-CN')} 字`;
+}
+$('#text')?.addEventListener('input', paintTextCount);
+
 const pickAvFile = (f) => {
   if (!f) return;
   avState.file = f;
@@ -2693,7 +2758,30 @@ const pickAvFile = (f) => {
   $('#av-file-name').textContent = `${f.name} · ${size}`;
   if (avDrop) avDrop.classList.add('has-file');
   $('#av-url').value = ''; // 文件优先，清链接避免歧义
+  const clear = $('#av-file-clear');
+  if (clear) clear.hidden = false;
 };
+
+function clearAvFile() {
+  avState.file = null;
+  const input = $('#av-file');
+  if (input) input.value = '';
+  if (avDrop) avDrop.classList.remove('has-file');
+  const name = $('#av-file-name');
+  if (name) name.textContent = '或点击选择 · mp3 / m4a / wav / mp4 / mov';
+  const clear = $('#av-file-clear');
+  if (clear) clear.hidden = true;
+}
+
+$('#av-file-clear')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  clearAvFile();
+});
+
+// 反过来也一样：贴了新链接就不该继续用之前选过的本地文件
+$('#av-url')?.addEventListener('input', (e) => {
+  if (e.target.value.trim() && avState.file) clearAvFile();
+});
 $('#av-file-btn').addEventListener('click', (e) => {
   e.stopPropagation();
   $('#av-file').click();
@@ -3456,7 +3544,7 @@ function shelfActions(it) {
       : '';
   const edit = it.trajectory
     ? [`<button class="mini" data-edit-traj="${id}">编辑站点</button>`,
-       `<button class="mini" data-traj-figures="${id}">${it.figureCount ? '重配图解' : '补配图解'}</button>`,
+       `<button class="mini" data-traj-figures="${id}" data-mode="${it.figureCount ? 'replace' : 'append'}">${it.figureCount ? '重画图解' : '补配图解'}</button>`,
        `<button class="mini" data-verify="${id}">核查事实</button>`]
     : it.book
       ? []
@@ -3472,7 +3560,7 @@ function shelfActions(it) {
   const publish = it.trajectory
     ? [`<button class="mini" data-publish-qiniu="${id}">发布到七牛</button>`]
     : it.book
-      ? [`<button class="mini" data-publish-folio="${id}">发布到 folio</button>`]
+      ? [`<button class="mini" data-publish-folio="${id}">发布到 Folio</button>`]
       : [`<button class="mini" data-publish-qiniu="${id}">发布到七牛</button>`]; // 单篇长文 / 报告都支持七牛
   const del = it.book
     ? `<button class="mini danger" data-del-book="${id}">删除合集</button>`
@@ -3558,7 +3646,7 @@ function shelfFileItems(data, jobItems) {
   return (data.files || [])
     .filter((f) => !shownUrls.has(f.url))
     .map((f) => ({
-      title: `${f.title} · ${f.kind === 'study' ? '网页长文' : '旧版通勤'}`,
+      title: `${f.title} · ${f.kind === 'study' ? '网页长文' : '旧版精简页'}`,
       url: f.url,
       tag: '文件',
       pages: '',
@@ -3577,7 +3665,7 @@ function shelfBookItems(data) {
       tag: '合集',
       pages:
         b.status === 'done'
-          ? `${b.chapters} 篇${b.sections ? ` · ${b.sections} 节` : ''}${b.stats ? ` · ${b.stats.http && b.stats.http !== b.stats.calls ? `${b.stats.http} 请求` : `${b.stats.calls} 次`} · ${Math.round(((b.stats.input || 0) + (b.stats.output || 0)) / 1000)}k tokens` : ''}`
+          ? `${b.chapters} 篇${b.sections ? ` · ${b.sections} 节` : ''}${b.stats ? ` · ${b.stats.http && b.stats.http !== b.stats.calls ? `${b.stats.http} 请求` : `${b.stats.calls} 次`} · ${Math.round(((b.stats.input || 0) + (b.stats.output || 0)) / 1000)}k 额度` : ''}`
           : `${b.current || 0}/${b.chapters}${b.stage ? ` · ${b.stage}` : ''}`,
     })),
     ...data.books.map((b) => ({
@@ -3645,7 +3733,7 @@ function shelfItemCard(it) {
           </li>`
     : `<li>
             <span class="name">${it.url && safeHref(it.url) ? `<a class="name-link" href="${escText(safeHref(it.url))}" target="_blank" rel="noopener">${escText(it.title)}</a>` : escText(it.title)}${it.group ? `<span class="meta"> · ${escText(it.group)}</span>` : ''}${(it.versions && it.versions.length > 1) ? `<span class="ver-badge">${it.versions.length} 个版本</span>` : ''}</span>
-            <span class="meta">${escText(it.pages)}</span>
+            <span class="meta">${escText(it.pages)}${relTime(it.created) ? ` · ${relTime(it.created)}` : ''}</span>
             ${it.qiniuUrl && safeHref(it.qiniuUrl) ? `<a class="open-work is-quiet" href="${escText(safeHref(it.qiniuUrl))}" target="_blank" rel="noopener">七牛链接</a>` : ''}
             ${
               it.id
@@ -3702,7 +3790,7 @@ async function shelfWatchBookClick(btn) {
 
 async function shelfRegenJobClick(btn) {
   const scope = btn.dataset.scope;
-  if (!(await uiConfirm(scope === 'all' ? '重新生成会重新理解原文并重写讲稿，会消耗较多 token。继续？' : '重新配图会重新调用模型生成插图。继续？'))) return;
+  if (!(await uiConfirm(scope === 'all' ? '整篇重来会重新理解原文并重写讲稿，消耗较多额度。继续？' : '重画插图会重新调用模型生成插图。继续？'))) return;
   const label = btn.textContent;
   btn.disabled = true;
   btn.textContent = '处理中…';
@@ -3820,6 +3908,26 @@ function bindShelfEvents() {
   on('[data-export-md-job]', shelfExportMdJobClick);
   on('[data-resume]', shelfResumeClick);
   on('[data-cancel-job]', shelfCancelClick);
+  on('[data-clear-stuck]', shelfClearStuckClick);
+}
+
+async function shelfClearStuckClick(btn) {
+  const scope = btn.dataset.clearStuck;
+  const items = shelfStuckItems.filter((it) => shelfBucketOf(it) === scope || !scope);
+  if (items.length === 0) return uiToast('没有中断任务了');
+  if (!(await uiConfirm(`删除这 ${items.length} 条中断任务？已完成的其它作品不受影响。`, { danger: true, okText: '全部删除' }))) return;
+  btn.disabled = true;
+  let done = 0;
+  for (const it of items) {
+    try {
+      await api(`/api/job/${it.id}`, { method: 'DELETE' });
+      done += 1;
+    } catch {
+      /* 单条失败继续清其它 */
+    }
+  }
+  uiToast(`已清理 ${done} 条`);
+  renderShelf().catch(() => {});
 }
 
 async function shelfCancelClick(btn) {
@@ -3876,6 +3984,8 @@ function setShelfFilter(filter) {
   renderShelf();
 }
 
+let shelfStuckItems = [];
+
 async function renderShelf() {
   const shelfEl = $('#shelf');
   // 首次进入或空架子时给骨架，避免切过来是一片空白
@@ -3927,6 +4037,7 @@ async function renderShelf() {
     buckets[it.kind].push({ ...versions[0], versions });
   }
 
+  shelfStuckItems = jobItems.filter((j) => j.error);
   const allowed = FILTER_TO_SECTIONS[state.shelfFilter];
   let html = '';
   let shown = 0;
@@ -3935,7 +4046,10 @@ async function renderShelf() {
     const list = buckets[sec.key];
     if (!list || list.length === 0) continue;
     shown += list.length;
-    html += `<li class="shelf-group-head"><span>${escText(sec.label)}</span><i>${list.length}</i></li>`;
+    const stuck = sec.key === 'pending' ? list.filter((it) => it.error).length : 0;
+    html += `<li class="shelf-group-head"><span>${escText(sec.label)}</span><i>${list.length}</i>${
+      stuck >= 2 ? `<button class="mini" data-clear-stuck="${sec.key}">清理 ${stuck} 条中断任务</button>` : ''
+    }</li>`;
     html += list.map((it) => shelfItemCard(it)).join('');
   }
   if (!shown) {
@@ -4024,8 +4138,8 @@ window.addEventListener('beforeunload', (e) => {
 });
 
 const SNAPSHOT_REASONS = {
-  'regen-figures': '重配本篇',
-  'regen-all': '重新生成',
+  'regen-figures': '重画插图',
+  'regen-all': '整篇重来',
   'select-figure': '换图',
   dedupe: '合并重复观点',
 };

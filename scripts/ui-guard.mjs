@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { mkdir, writeFile, rm, copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import { renderReport } from '../src/report.js';
+import { renderTrajectory } from '../src/trajectory.js';
 
 const BASE = process.env.UI_GUARD_BASE || 'http://127.0.0.1:8789/';
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -292,16 +293,18 @@ function fixtureDoc() {
     title: '守卫夹具：版面测量',
     dek: '这是一段用于测量版面的说明文字，长度适中。',
     meta: { readMinutes: 3 },
-    sections: [{
-      id: 's0',
-      number: '01',
-      title: '夹具小节',
+    sections: Array.from({ length: 4 }, (_, i) => ({
+      id: `s${i}`,
+      number: String(i + 1).padStart(2, '0'),
+      title: `夹具小节 ${i + 1}`,
       claim: '主张一句',
-      prose: [`正文里放一个长链接用来测换行：${LONG_URL}`, '另一段正文，用来测量行宽和每行字数。'],
+      prose: i === 0
+        ? [`正文里放一个长链接用来测换行：${LONG_URL}`, '另一段正文，用来测量行宽和每行字数。']
+        : ['一段正文，用来测量行宽和每行字数。'],
       definition: '要点一句',
       remember: '记住这句',
       check: '',
-    }],
+    })),
     sources: [{ title: LONG_URL, note: '' }],
     uncertain: ['待核实的一条'],
   };
@@ -331,6 +334,9 @@ async function checkReportLayout(browser) {
         prose: Math.round(b.width),
         chars: Math.round(b.width / fs),
         mode: document.body.dataset.mode || '',
+        tocLinks: document.querySelectorAll('.rp-toc a').length,
+        printBtn: Boolean(document.querySelector('.read-assist__print')),
+        sourceLink: Boolean(document.querySelector('a.rp-source-link')),
       };
     });
     await ctx.close();
@@ -345,6 +351,9 @@ async function checkReportLayout(browser) {
     if (text.prose < 800) fail('report/text', `纯文字版正文只有 ${text.prose}px，没放宽`);
     if (text.chars < 40 || text.chars > 48) fail('report/text', `每行 ${text.chars} 个汉字，超出 40–48 的可读区间`);
     else note('report/text', `正文 ${text.prose}px · 每行 ${text.chars} 字 · 无横向溢出`);
+    if (text.tocLinks !== 4) fail('report/text', `4 节报告应有 4 条目录链接，实际 ${text.tocLinks}`);
+    if (!text.printBtn) fail('report/text', '报告页没有「打印 / 存 PDF」入口');
+    if (!text.sourceLink) fail('report/text', '来源链接不可点击（或没渲染成 <a>）');
   }
   const textMobile = await measure(files.text, 390, 844);
   if (!textMobile) fail('report/text-mobile', '夹具页打不开，无证据');
@@ -358,6 +367,37 @@ async function checkReportLayout(browser) {
     if (std.prose > 760) fail('report/standard', `带图模式正文放宽到 ${std.prose}px，不该跟着变宽`);
     else note('report/standard', `带图模式仍为 ${std.prose}px（未受影响）`);
   }
+
+  const trajFixture = {
+    title: '夹具轨迹',
+    subtitle: '',
+    intro: '一段引子。',
+    range: '前701—761',
+    theme: 'terracotta',
+    stops: Array.from({ length: 6 }, (_, i) => ({ date: `约7${i}0`, place: `地${i}`, title: `站${i}`, detail: '细节一句。', kind: 'station' })),
+    chapters: [],
+    figures: [],
+    sources: [],
+  };
+  const trajName = 'ui-guard-trajectory.html';
+  await writeFile(path.join(outDir, trajName), renderTrajectory(trajFixture, { title: '夹具轨迹' }), 'utf8');
+  const ctxT = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const pageT = await ctxT.newPage();
+  await pageT.goto(`${BASE.replace(/\/$/, '')}/out/${trajName}`, { waitUntil: 'networkidle' });
+  await pageT.addScriptTag({ content: HELPERS });
+  const traj = await pageT.evaluate(() => ({
+    overflow: window.__ui.overflow(),
+    links: document.querySelectorAll('.route-link').length,
+    first: Boolean(document.querySelector('.route-link[href="#stop-01"]')),
+    printBtn: Boolean(document.querySelector('.read-assist__print')),
+  }));
+  await ctxT.close();
+  await rm(path.join(outDir, trajName), { force: true });
+  if (traj.overflow > 1) fail('report/trajectory', `轨迹页横向溢出 ${traj.overflow}px`);
+  if (traj.links !== 6) fail('report/trajectory', `6 站应有 6 个可点节点，实际 ${traj.links}`);
+  if (!traj.first) fail('report/trajectory', '路线节点没有链到 #stop-01');
+  if (!traj.printBtn) fail('report/trajectory', '轨迹页没有「打印 / 存 PDF」入口');
+  else note('report/trajectory', `${traj.links} 个节点可跳转 · 打印入口在位`);
 
   await rm(path.join(outDir, files.text), { force: true });
   await rm(path.join(outDir, files.standard), { force: true });

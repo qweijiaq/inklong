@@ -975,6 +975,30 @@ main { padding: 0 0 88px; }
   100% { transform: translateX(340%); }
 }
 
+/* 日志默认收起：普通用户不需要一直盯着一块命令行 */
+.run-log-wrap { margin-top: 16px; }
+.run-log-wrap summary {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+.run-log-wrap summary::-webkit-details-marker { display: none; }
+.run-log-wrap summary::before { content: "▸"; color: var(--ink-faint); }
+.run-log-wrap[open] summary::before { content: "▾"; }
+.run-log-wrap .log { margin-top: 10px; }
+.run-log__label { flex: 0 0 auto; }
+.run-log__peek {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+}
+
 /* 终端日志块 */
 .log {
   margin-top: 16px;
@@ -1487,6 +1511,8 @@ details.advanced .label-caption { margin-top: 20px; }
   font-weight: 600;
 }
 .select-host .ui-select__menu { min-width: 100%; }
+/* 靠近视口底部时向上展开，z-index 低于弹窗（1000）、高于卡片内容 */
+.ui-select__menu.is-up { top: auto; bottom: calc(100% + 6px); z-index: 40; }
 
 /* —— 双栏编辑台 —— */
 .editor-page { padding: 20px clamp(14px, 3vw, 32px) 48px; }
@@ -2075,7 +2101,7 @@ details.advanced .label-caption { margin-top: 20px; }
   :root { --gutter: 16px; }
   .mode-grid { gap: 10px; }
   .mode-card { padding: 15px 14px; border-radius: 16px; }
-  .mode-meta { display: none; }
+  .mode-meta { font-size: 11px; opacity: .8; }
   .composer { padding: 20px 16px; border-radius: 16px; }
   .works-card, .settings-card { border-radius: 16px; }
   input, select, textarea { padding: 10px 12px; }

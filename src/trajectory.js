@@ -1,6 +1,7 @@
 import { renderIcon } from './icons.js';
 import { folioDark, trajectoryTheme, trajectoryThemeNames } from './theme.js';
 import { layoutRoute, layoutRelations } from './trajectory-figure-layout.js';
+import { readAssistHtml, readAssistScript } from './read-assist.js';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -55,12 +56,12 @@ function routeMap(stops, range) {
     const date = String(p.date || '').slice(0, 10);
     const last = i === points.length - 1;
     // --i 交给 trajectory.css 算入场节拍，站数再多也依次错开。
-    return `<g class="route-node${last ? ' is-last' : ''}" style="--i:${i}">
+    return `<a class="route-link" href="#stop-${String(i + 1).padStart(2, '0')}" aria-label="跳到第 ${i + 1} 站"><g class="route-node${last ? ' is-last' : ''}" style="--i:${i}">
       <circle cx="${p.x}" cy="${p.y}" r="7" fill="var(--paper)" stroke="var(--accent)" stroke-width="2.4"/>
       <circle cx="${p.x}" cy="${p.y}" r="2.4" fill="var(--accent)"/>
       <text x="${p.x}" y="${p.y - 20}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="11" letter-spacing=".06em" fill="var(--accent)">${esc(date)}</text>
       <text x="${p.x}" y="${p.y + 31}" text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="13" fill="var(--ink)">${esc(label)}</text>
-    </g>`;
+    </g></a>`;
   }).join('');
 
   return `<svg class="route-map" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(`${stops.length} 站轨迹 · ${range}`)}">
@@ -446,6 +447,7 @@ ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta property=
   }
 </main>
 <button class="theme-toggle" id="theme-toggle" type="button" aria-label="切换明暗模式">◐</button>
+${readAssistHtml()}
 <script>
 (() => {
   const bar = document.querySelector('.traj-progress i');
@@ -491,6 +493,8 @@ ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta property=
 
   const root = document.documentElement;
   const toggle = document.getElementById('theme-toggle');
+  {${readAssistScript}
+  }
   const meta = document.querySelector('meta[name="theme-color"]');
   const LIGHT_COLOR = ${JSON.stringify(themeColorLight)};
   const DARK_COLOR = ${JSON.stringify(themeColorDark)};

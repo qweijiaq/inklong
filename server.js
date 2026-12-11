@@ -51,7 +51,7 @@ const bookStore = new Map();
 const runningBooks = new Set();
 const runningJobs = new Set();
 const MAX_CHAPTER_CHARS = 60000;
-const DOC_VERSION = 10; // v10: 报告编辑条默认隐藏（阅读态不再遮挡正文），可 Escape 退出
+const DOC_VERSION = 11; // v11: 报告目录与来源外链、轨迹路线可点、三类输出页补打印/回顶
 // 改动 src/pipeline/prompts.js 时手动 +1，避免旧缓存把新提示词顶掉。
 const PROMPT_VERSION = 'p9';
 const MAX_SECTIONS = 20;
@@ -1489,6 +1489,7 @@ const server = http.createServer(async (req, res) => {
         config: publicConfig(cfg),
         providers: PROVIDERS,
         av: avCapabilities(cfg),
+        maxRunning: MAX_RUNNING_JOBS,
         books,
         files,
         library: [...bookStore.values()]

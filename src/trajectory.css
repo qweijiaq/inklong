@@ -1,3 +1,29 @@
+/* —— 阅读辅助：打印 / 存 PDF 与回到顶部 —— */
+.read-assist {
+  position: fixed;
+  right: 18px;
+  bottom: 68px;
+  z-index: 42;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-end;
+}
+.read-assist__print,
+.read-assist__top {
+  font-family: var(--sans, inherit);
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 7px 14px;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  white-space: nowrap;
+}
+.read-assist__print:hover { color: var(--accent); border-color: var(--accent); }
+.read-assist__top { width: 38px; height: 38px; padding: 0; font-size: 15px; line-height: 1; }
 @font-face {
   font-family: "LXGW WenKai";
   src: url("LXGWWenKai-subset.woff2") format("woff2");
@@ -16,7 +42,7 @@
   --surface-3: #e4e2d9;
   --ink: #1e1e1a;
   --ink-soft: #56554d;
-  --ink-faint: #6f6d62;
+  --ink-faint: #5f5d51;
   --line: #d7d4c9;
   --line-strong: #b6b2a4;
   --accent: #2f4f9e;
@@ -337,7 +363,11 @@ html.js .route-path {
   animation: route-draw 2.4s cubic-bezier(.2, .7, .2, 1) .25s forwards;
 }
 @keyframes route-draw { to { stroke-dashoffset: 0; } }
-html.js .route-node circle { opacity: 0; animation: node-in .5s ease var(--node-delay, .4s) forwards; }
+html.js .route-link { cursor: pointer; }
+.route-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.route-link:hover circle:first-of-type { fill: var(--accent); }
+.route-link:hover text { fill: var(--accent); }
+.route-node circle { opacity: 0; animation: node-in .5s ease var(--node-delay, .4s) forwards; }
 /* 入场节拍由 --i（站点序号，trajectory.js 写在 <g> 上）驱动，任意站数都错开；
    min() 把上限压在 24 站，长轨迹不至于画十几秒。 */
 html.js .route-node { --node-delay: calc(.4s + min(var(--i, 0), 24) * .06s); }
@@ -1131,11 +1161,11 @@ html.js .traj-stop:not(.is-visible).right .traj-card { transform: translateX(34p
 a { color: var(--accent); }
 a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
-/* 深浅色手动切换：与 webdoc 的 .theme-toggle 同一套做法，位置按长卷放在右上角。 */
+/* 与长文页统一到右下角：报告页的右上角给了工具条，三处不再互相挡 */
 .theme-toggle {
   position: fixed;
-  top: 16px;
-  right: 16px;
+  bottom: 18px;
+  right: 18px;
   z-index: 40;
   width: 40px;
   height: 40px;
@@ -1303,7 +1333,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
    深色模式下的配色由 trajectory.js 里 beforeprint 之前把 data-theme 归一成 light 负责，
    这里不再抄一份浅色表。 */
 @media print {
-  .traj-progress, .theme-toggle, .traj-scroll, .traj-map-hint, .traj-figure-hint { display: none !important; }
+  .traj-progress, .theme-toggle, .traj-scroll, .traj-map-hint, .traj-figure-hint, .read-assist { display: none !important; }
   html { scroll-behavior: auto; }
   body { background: #fff; }
   .traj { overflow: visible; min-height: 0; }

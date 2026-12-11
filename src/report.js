@@ -4,6 +4,7 @@
  * 独立于 webdoc（教学式长文），卷面更紧凑、偏"摘要报告"。
  */
 import { figureBlock } from './webdoc.js';
+import { readAssistHtml, readAssistScript } from './read-assist.js';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -12,7 +13,7 @@ function esc(s) {
 function standardBody(sections) {
   return sections.map((s, i) => {
     const fig = s.figure ? figureBlock(s.figure, s.title || s.claim || '', s.id) : '';
-    return `<section class="rp-section" data-idx="${i}">
+    return `<section class="rp-section" id="sec-${i}" data-idx="${i}">
       <div class="rp-sec-head">
         <span class="rp-no">${esc(s.number || '')}</span>
         <h2 data-edit="title">${esc(s.title || '')}</h2>
@@ -44,13 +45,23 @@ export function renderReport(doc, meta = {}) {
   const kicker = mode === 'brief' ? '速览报告' : mode === 'text' ? '纯文字报告' : '精读报告';
   const title = meta.title || doc.title || '阅读报告';
   const sections = doc.sections || [];
-  const sourceLine = [meta.platformName, meta.sourceUrl].filter(Boolean).join(' · ');
+  const rawSource = String(meta.sourceUrl || '');
+  const sourceHref = /^https?:\/\/[^\s"']+$/i.test(rawSource.trim()) ? rawSource.trim() : '';
+  const sourceCell = sourceHref
+    ? `<a class="rp-source-link" href="${esc(sourceHref)}" target="_blank" rel="noopener" title="${esc(rawSource)}">查看原来源 ↗</a>`
+    : esc(rawSource);
+  const sourceLine = [meta.platformName, sourceCell].filter(Boolean).join(' · ');
   const dek = meta.dek || doc.dek || '';
   const readMin = doc.meta?.readMinutes || 5;
   // 只有独立发布页（带 jobId）才开启编辑/导出；嵌入式渲染不注入。
   const jobId = meta.jobId || '';
   const editable = Boolean(jobId) && mode !== 'brief';
 
+  // 4 节以上给一个默认折叠的目录，不占正文宽度
+  const toc = mode === 'brief' || sections.length < 4 ? '' : `<details class="rp-toc">
+    <summary>本篇目录 · ${sections.length} 节</summary>
+    <ol>${sections.map((sec, i) => `<li><a href="#sec-${i}">${esc(sec.title || sec.claim || `第 ${i + 1} 节`)}</a></li>`).join('')}</ol>
+  </details>`;
   const sources = (doc.sources || []).map((s) => `<li>${esc(s.title)}${s.note ? `<span>${esc(s.note)}</span>` : ''}</li>`).join('');
   const uncertain = (doc.uncertain || []).map((u) => `<p>${esc(u)}</p>`).join('');
 
@@ -83,9 +94,10 @@ ${editable ? `<div class="rp-tools" id="rp-tools">
     <div class="rp-meta">
       <span>${sections.length} 节</span>
       <span>约 ${readMin} 分钟</span>
-      ${sourceLine ? `<span>${esc(sourceLine)}</span>` : ''}
+      ${sourceLine ? `<span>${sourceLine}</span>` : ''}
     </div>
   </header>
+  ${toc}
   <article class="rp-body">
     ${mode === 'brief' ? briefBody(sections) : standardBody(sections)}
   </article>
@@ -95,6 +107,11 @@ ${editable ? `<div class="rp-tools" id="rp-tools">
     ${uncertain ? `<div class="rp-uncertain"><b>待核实</b>${uncertain}</div>` : ''}
   </footer>` : ''}
 </main>
+${readAssistHtml()}
+<script>
+(() => {${readAssistScript}
+})();
+</script>
 <script>
 (() => {
   const bar = document.querySelector('.read-progress i');
@@ -185,6 +202,21 @@ ${editable ? `
       saveBtn.disabled = false; saveBtn.textContent = '保存并重生成'; hint.textContent = '保存失败：' + e.message;
     }
   });
+  function rpToast(msg, bad) {
+    let t = document.getElementById('rp-toast');
+    if (!t) {
+      t = document.createElement('div');
+      t.id = 'rp-toast';
+      t.className = 'rp-toast';
+      t.setAttribute('role', 'status');
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.classList.toggle('is-bad', Boolean(bad));
+    t.classList.add('is-on');
+    clearTimeout(t.__timer);
+    t.__timer = setTimeout(() => t.classList.remove('is-on'), 3200);
+  }
   document.getElementById('rp-export').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const label = btn.textContent;
@@ -200,7 +232,7 @@ ${editable ? `
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
       btn.textContent = '已导出'; setTimeout(() => { btn.disabled = false; btn.textContent = label; }, 1500);
     } catch (err) {
-      btn.disabled = false; btn.textContent = label; alert('导出失败：' + err.message);
+      btn.disabled = false; btn.textContent = label; rpToast('导出失败：' + err.message, true);
     }
   });
 ` : ''}

@@ -9,7 +9,7 @@ export const folio = {
   surface3: '#e4e2d9',
   ink: '#1e1e1a',
   inkSoft: '#56554d',
-  inkFaint: '#6f6d62',
+  inkFaint: '#5f5d51',
   line: '#d7d4c9',
   lineStrong: '#b6b2a4',
   accent: '#2f4f9e',

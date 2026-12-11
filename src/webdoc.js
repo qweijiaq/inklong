@@ -1,4 +1,5 @@
 import { renderFigure } from './figures/index.js';
+import { readAssistHtml, readAssistScript } from './read-assist.js';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -125,7 +126,11 @@ export function renderWebDoc(doc, meta = {}) {
 <meta property="og:description" content="${esc(description)}">
 ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">` : ''}
 <link rel="stylesheet" href="webdoc.css">
-<script>document.documentElement.classList.add('js');</script>
+<script>document.documentElement.classList.add('js');
+try {
+  var t = localStorage.getItem('doc-theme');
+  if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
+} catch (e) {}</script>
 </head>
 <body>
 <div class="read-progress" aria-hidden="true"><i></i></div>
@@ -156,6 +161,7 @@ ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta property=
   </article>
 </main>
 <button class="theme-toggle" id="theme-toggle" type="button" aria-label="切换明暗模式">◐</button>
+${readAssistHtml()}
 <script>
 (() => {
   const bar = document.querySelector('.read-progress i');
@@ -202,6 +208,9 @@ ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta property=
     document.querySelectorAll('[data-section]').forEach((s) => s.classList.add('is-visible'));
   }
 
+  {
+    ${readAssistScript}
+  }
   const toggle = document.getElementById('theme-toggle');
   const meta = document.querySelector('meta[name="theme-color"]');
   const isDark = () =>
@@ -220,6 +229,11 @@ ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}"><meta property=
   }
   if (saved === 'dark' || saved === 'light') document.documentElement.dataset.theme = saved;
   paint();
+  const forPrint = document.createElement('style');
+  forPrint.textContent = 'html[data-theme="dark"].is-printing, html[data-theme="dark"].is-printing body { background: #f4f3ee; color: #1e1e1a; }';
+  document.head.appendChild(forPrint);
+  addEventListener('beforeprint', () => { document.documentElement.classList.add('is-printing'); });
+  addEventListener('afterprint', () => { document.documentElement.classList.remove('is-printing'); });
   toggle?.addEventListener('click', () => {
     const next = isDark() ? 'light' : 'dark';
     document.documentElement.dataset.theme = next;

@@ -123,6 +123,7 @@
           <div class="group-head"><span>01</span><div><h3>文本</h3><p>至少 50 字；支持整篇粘贴或上传文件。</p></div></div>
           <label for="text">正文</label>
           <textarea id="text" class="ui-input" rows="10" placeholder="把一篇文章贴进来，或者选择一个 .txt / .pdf / .epub 文件"></textarea>
+          <p class="hint" id="text-count"></p>
           <div class="row file-row">
             <input type="file" id="file" accept=".txt,.md,.pdf,.epub" hidden />
             <button id="file-btn" class="ghost" type="button">上传文本</button>
@@ -219,7 +220,10 @@
       <p class="hint composer-note" id="composer-note">给出主题，其余交给 AI：自动调研、规划、写稿、配图、成页。中途可随时取消。</p>
 
       <div class="result" id="result" aria-live="polite" hidden></div>
-      <pre class="log" id="log" role="log" aria-live="polite" hidden></pre>
+      <details class="run-log-wrap" id="log-wrap" hidden>
+        <summary><span class="run-log__label">查看详细日志</span><span class="run-log__peek" id="log-peek"></span></summary>
+        <pre class="log" id="log" role="log" aria-live="polite"></pre>
+      </details>
     </div>
   </section>
 
@@ -314,7 +318,7 @@
         </div>
         <p class="hint">填了之后，场景图改由图像生成模型出图（模型先发明一个怪诞隐喻再画），换来更大胆的画面；不填或生成失败时自动回退手绘 SVG，不会丢图。需 OpenAI 兼容的 /images/generations 端点。</p>
         <label for="imagegen-baseurl">生图接口地址（留空则沿用主模型地址）</label>
-        <input id="imagegen-baseurl" class="ui-input" placeholder="千问：https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" autocomplete="off" />
+        <input id="imagegen-baseurl" class="ui-input" placeholder="千问示例：https://你的业务空间.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" autocomplete="off" />
         <label for="imagegen-model">生图模型</label>
         <div class="row">
           <input id="imagegen-model" class="ui-input" placeholder="点右侧拉取，或手填如 qwen-image-3.0" autocomplete="off" style="flex:1" />
@@ -373,6 +377,7 @@
       <details class="settings-card advanced">
         <summary>发布、备份与缓存 <span>Folio · 恢复 · 清理</span></summary>
         <h2 style="margin-top:18px">Folio 发布</h2>
+        <p class="hint">如果你同时用 Folio 个人博客，可以把成品一键同步成草稿；不用可以完全忽略这一项。</p>
         <label for="folio-baseurl">Folio 地址</label>
         <input id="folio-baseurl" class="ui-input" placeholder="http://localhost:8080" />
         <label for="folio-token">Folio Token</label>
@@ -396,7 +401,7 @@
           <button id="cache-clear" class="ghost" type="button">清理缓存</button>
           <input type="file" id="restore-file" accept=".json" hidden />
         </div>
-        <p class="hint" id="backup-msg">完整备份包含 key、任务、合集和生成记录，只放本机；「脱敏备份」清掉了所有密钥，可以发给别人排障。服务每次启动也会自动备份一份，存在 .data/backups。</p>
+        <p class="hint" id="backup-msg">完整备份包含密钥、任务、合集和生成记录，只存在你这台电脑；「脱敏备份」清掉了所有密钥，可以发给别人帮忙排障。服务每次启动也会自动留一份本机备份。</p>
         <p class="hint" id="cache-msg"></p>
       </details>
     </div>
